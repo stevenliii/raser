@@ -8,9 +8,9 @@ Last updated: 2026-11-29.
 
 | Item | Needs | Status |
 |---|---|---|
-| Exp. 1, frozen Gemma (reference point) | 3 seeds × 112 tasks, 50-call budget | Done with the 4-minute budget (below). The 50-call rerun, `baseline_12b_calls50_seed{1,2,3}`, was submitted as PACE job 7418352 on 2026-11-29 |
-| Exp. 2, raw-state SFT + GRPO | Training pipeline, then 3 seeds × 112 tasks | Started on branch `exp2-raw-state`. Stage A (SWE-Gym training tasks) is queued on PACE; see [Exp. 2](#exp-2-raw-state-fine-tuning-in-progress-branch-exp2-raw-state) |
-| H1, ontological > raw | Exp. 3 vs Exp. 2, paired per task | Trained Exp. 3 not started. The inference-only variant (`agents/ontology/`, frozen Gemma, compared with Exp. 1) is queued as jobs 7420536 and 7420537, after the baseline |
+| Exp. 1, frozen Gemma (reference point) | 3 seeds × 112 tasks, 50-call budget | Done with the 4-minute budget (below). 50-call seed 1 finished at 22.3%, but under the old 32k-context and 15-minute limits, so it must be rerun. Seeds 2–3 (job 7418352) are on hold while Exp. 2 runs |
+| Exp. 2, raw-state SFT + GRPO | Training pipeline, then 3 seeds × 112 tasks | Current focus (2026-11-30). Stage A done (236 tasks); collection (job 7443774) is queued; see [Exp. 2](#exp-2-raw-state-fine-tuning-in-progress-branch-exp2-raw-state) |
+| H1, ontological > raw | Exp. 3 vs Exp. 2, paired per task | Trained Exp. 3 not started. The inference-only variant (`agents/ontology/`, frozen Gemma, compared with Exp. 1) is built; its jobs (7420536, 7420537) are on hold while Exp. 2 runs |
 | H2, fusion > raw | Exp. 4 vs Exp. 2, paired per task | Not started |
 | H3, combined > both | Exp. 5 vs Exp. 3 and Exp. 4, paired per task | Not started |
 
@@ -26,6 +26,8 @@ These changes from the proposal were made to fit the remaining time and PACE's G
 | Exp. 2 training method | **Rejection-sampling fine-tuning first:** run the agent on training tasks, keep the successful runs, and train LoRA on them. Add GRPO steps only if time allows | One GRPO update needs a group of full 50-call runs per task, which takes hours of GPU time per step on PACE | Uses the same 0/1 resolution reward, but it's offline and filtered, not online GRPO. Describe it as an approximation of GRPO unless GRPO steps are added |
 | Training data | **A SWE-Gym subset**, never the 112 evaluation tasks | Training on the evaluation tasks would leak the test set. Only 14 of the 112 give mixed rewards anyway | SWE-Gym tasks need their own package environments and code graphs. The cross-repository rotation in Section 4.1 is dropped; the 112 tasks remain the evaluation set |
 | Model | **Gemma 4 12B** (`gemma-4-12b-it-qat-w4a16-ct`), the same as Exp. 1 | Keeps Exp. 2–5 directly comparable with the baseline | LoRA has to train on top of the 4-bit QAT checkpoint (QLoRA-style). vLLM can already serve the adapter for evaluation |
+| Focus | **Exp. 2 first** (2026-11-30, evening). Baseline seeds 2–3 and the ontology jobs are held (`scontrol hold`, still queued), and collection starts without waiting for them | Exp. 2's chain (collection, training, evaluation) is the longest, and the 3-GPU limit can't fit everything at once | Exp. 1 and the H1 variant finish later. Release them with `scontrol release 7418352 7420536 7420537` |
+| Limits | **65,536-token context and 30 minutes per task** for every run from now on (was 32,768 and 15). Output stays at 8,192 tokens | Baseline seed 1 lost 14 of 112 runs to a full context and 19 to the 15-minute limit, all unresolved. Output stays at 8,192 because the thinking budget alone is 4,096 | Seed 1 is no longer comparable and must be rerun. It also removes an unfair edge for the ontology agent, whose short prompt never filled the context |
 | GPU | **First free H100, H200, A100 80 GB or L40S** (constraint `HX00\|A100-80GB\|L40S`), 4 CPUs, 48 GB, 4 tasks at a time, for the 50-call baseline, ontology and Exp. 2 evaluation. Broadened from H100/H200 only on 2026-11-30, while the jobs were still queued | Our fair-share priority was about 0.01, so jobs restricted to H100/H200 waited overnight without starting. More GPU types give the scheduler more nodes to place them on | Runs end at 50 tool calls, so outcomes shouldn't depend on GPU speed. Each run's GPU is logged, and results are checked by GPU type. The 4-minute runs used an A100 |
 
 ## Setup
@@ -148,7 +150,21 @@ Localization is measured at the file level against the non-test files the refere
   - It wasn't resolved: the agent wrote `scripts/release.py` instead of the `scripts/prepare_release.py` that the tests import.
   - No harness errors.
 - **Full run:** `baseline_12b_calls50_seed{1,2,3}`, job 7418352, submitted 2026-11-29 on H100/H200, broadened on 2026-11-30 to also accept A100 80 GB and L40S. Runs end at 50 tool calls, with 15 minutes only as a safety net. No speculative decoding. A first submission on A100s (job 7417306) waited behind other jobs for all 8 A100s and was cancelled before it started.
-- **To fill in when it finishes:** the same tables as above, plus the budget-sensitivity comparison of the 50-call run against the 4-minute run on the same tasks.
+- **Seed 1 (2026-11-30, job 7418352_1):** H100 80 GB, 4h17m. **25/112 resolved (22.3%)**, 95% bootstrap interval 15.2–30.4%. By repo: fastapi 24.6% (61), rich 17.8% (45), requests 40.0% (5), httpx 0% (1).
+
+| How runs ended | Runs | Resolved | Median tool calls |
+|---|---|---|---|
+| Finished (submitted) | 53 | 25 | 44 |
+| 50-call limit | 25 | 0 | 50 |
+| 15-minute limit | 19 | 0 | 34 |
+| Context window full (vLLM error) | 14 | 0 | 14 |
+| Ended without `submit_patch` | 1 | 0 | 13 |
+
+  - Recall@1/3/5/10: 46.5/62.0/70.1/75.9%. Edit recall 47.6%, precision 66.8%. Graph tools in 11 of 112 runs. 32 empty patches. Median run 7.7 minutes, longest 20 minutes.
+  - **Context overflow:** vLLM served 32,768 tokens and every request reserved 8,192 for output, so prompts over about 24,500 tokens were rejected. Compaction every 15 calls didn't keep up when the agent read large files.
+  - **The time limit wasn't just a safety net:** 17% of runs hit 15 minutes, even on an H100.
+  - **Not comparable with later runs:** the limits were raised afterwards (65,536 tokens, 30 minutes). Seed 1 has to be rerun with the new limits. Its old results were renamed on PACE to `results/baseline_ctx32k_15min_seed1`, so the rerun can use the normal name and the `baseline_12b_calls50_seed*` pattern only picks up runs under the new limits.
+- **To fill in:** the 3 seeds under the new limits, the same tables as above, and the budget-sensitivity comparison with the 4-minute run.
 
 ## H1 variant: ontological state on frozen Gemma (queued)
 
@@ -170,7 +186,7 @@ This is an inference-only test of H1: the same frozen model, system prompt, tool
 | `f_dynamic` | `<changes_and_tests>` | Files changed, each successful edit as a diff hunk (newest first), the first lines of new files (which end up in the patch), failed edits with the last error, the last test run (pytest, unittest, tox or a `test*.py` script) with the last 20 lines of output, the last other command, and whether a patch was submitted |
 | `f_history` | `<actions_so_far>` | Tool calls used out of 50, actions repeated 3 or more times, and every action as `tool target -> ok/ERROR` (oldest dropped first) |
 
-- **Size limit:** each field has its own share of a 10,000-token budget (about 3.5 characters per token): `f_task` 6%, `f_structural` 10%, `f_dynamic` 24%, `f_history` 12%, and `f_semantic` the rest. Newest items win within a field, and the tool-call count, edit summary, last test run and submission status are always shown. Each request is counted with Gemma's own tokenizer and kept under 24,000 tokens, leaving room for 8,192 output tokens: the state shrinks first, and the oldest of the recent raw turns are dropped if that isn't enough (the latest turn is always kept). Character estimates weren't enough: on the seed-1 replay, real tokenization was a median of 3.6 characters per token but as low as 1.3 for `rich` terminal output, which would have put 14 of 2,741 requests over the limit and 9 over the full 32,768-token context. Each call's log records the counted request size and how many raw turns were kept.
+- **Size limit:** each field has its own share of a 10,000-token budget (about 3.5 characters per token): `f_task` 6%, `f_structural` 10%, `f_dynamic` 24%, `f_history` 12%, and `f_semantic` the rest. Newest items win within a field, and the tool-call count, edit summary, last test run and submission status are always shown. Each request is counted with Gemma's own tokenizer and kept under vLLM's context less the output tokens and a 512-token margin (56,832 tokens with the 65,536-token context; `run_eval.py` derives it from `--max-model-len`, so state and raw-state agents get the same room): the state shrinks first, and the oldest of the recent raw turns are dropped if that isn't enough (the latest turn is always kept). Character estimates weren't enough: on the seed-1 replay, real tokenization was a median of 3.6 characters per token but as low as 1.3 for `rich` terminal output, which, under the old 32,768-token context, would have put 14 of 2,741 requests over the limit and 9 over the full context. Each call's log records the counted request size and how many raw turns were kept.
 - **Flat ablation** (`agents/ontology_flat/`): exactly the same items, chosen the same way, as plain text in the order they happened, without the five fields. Comparing it with `agents/ontology/` separates better structure from different information, as the proposal's grader suggested.
 - **No compaction:** `run_eval.py` turns off context compaction for both state agents, because the plugin replaces the transcript and compaction would only add summarizing model calls. The raw-state agents keep it. The report should mention this difference.
 - **Logging:** every state sent to the model is written to `<run>/part-*/ontology/<task>.jsonl`, with the state version, format and token estimates. `run.json` records the agent's `state.yaml`.
@@ -181,7 +197,7 @@ This is an inference-only test of H1: the same frozen model, system prompt, tool
 
 **Local checks:**
 - 2026-11-30, version 1: replaying baseline runs of `rich_3278` (5 tool calls) and `rich_3521` (19 tool calls) through the plugin gave a state of about 1.4k and 2.8k characters. The request shrank from 11 and 39 turns to 7. The turns alternate user and model, and each request ends on a user turn.
-- 2026-11-30, version 2 (`tests/test_ontology_state.py`): over all 2,741 model calls of the 112 seed-1 runs, the state was a median of 6,214 tokens (maximum 10,000), and the estimated request a median of 14,260 (maximum 23,977, under 24,000). The state shrank to fit on 23 calls. Both formats contain identical items. For all 129 tasks, the initial state contains no added line from the reference patch or test patch. Token counts are estimates; Gemma's tokenizer wasn't used.
+- 2026-11-30, version 2 (`tests/test_ontology_state.py`): over all 2,741 model calls of the 112 seed-1 runs, the state was a median of 6,214 tokens (maximum 10,000), and the estimated request a median of 14,260 (maximum 23,977, under the 24,000 limit the 32,768-token context allowed at the time). The state shrank to fit on 23 calls. Both formats contain identical items. For all 129 tasks, the initial state contains no added line from the reference patch or test patch. Token counts are estimates; Gemma's tokenizer wasn't used.
 
 **Jobs (2026-11-30):** `ontology_12b_calls50_seed{1,2,3}`, with the same budgets, GPU and settings as the baseline, using **version 1** of the state.
 - **Seed 1** (job 7420536) starts after the baseline (job 7418352) has ended. It doubles as the smoke test.
@@ -255,8 +271,8 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
 
 ### Stage B: trajectory collection and SFT data
 
-- **Collection agent** (`agents/collect_raw/`): the Exp. 1 agent with the same raw state, system prompt, tools and budgets (50 calls, 15 minutes). Only the temperature changes, from 0.2 to 0.8, so repeated samples differ and more tasks get at least one success.
-- **Collection runs** (`slurm/collect_swegym.sbatch`, job 7420538): 2 samples (seeds 1–2) per valid SWE-Gym task, on H100/H200. The job starts after SWE-Gym validation (job 7420299) succeeds and the baseline has ended. More samples can be added later if too few tasks get a success.
+- **Collection agent** (`agents/collect_raw/`): the Exp. 1 agent with the same raw state, system prompt, tools and budgets (50 calls, 30 minutes, 65,536-token context). Only the temperature changes, from 0.2 to 0.8, so repeated samples differ and more tasks get at least one success.
+- **Collection runs** (`slurm/collect_swegym.sbatch`, job 7443774, submitted 2026-11-30 and replacing 7420538): 2 samples (seeds 1–2) per valid SWE-Gym task. Each sample is split into two halves of 118 tasks (alternating, so both halves mix repositories), because 236 tasks at 4 at a time would take about 9 hours, over PACE's 8-hour limit. That makes 4 jobs, `collect_raw_seed{1,2}{a,b}`, at most 2 at once, with 4 CPUs, 48 GB and any H100, H200, A100 80 GB or L40S. Collection isn't a compared run, so its GPU doesn't matter. More samples can be added later if too few tasks get a success.
 - **SFT conversion** (`scripts/build_sft_data.py`): keeps only resolved runs and rebuilds each run's conversation from its trace, in the OpenAI chat format:
   - `system`: the agent's system prompt
   - `user`: the harness's task prompt
@@ -266,7 +282,7 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
   The tool schemas are saved to `tools.json`, exactly as LiteLLM sends them to vLLM.
 - **Filters:**
   - drop runs with malformed tool calls (unknown tools or argument names), so the adapter doesn't learn them
-  - drop conversations over 110k characters (about vLLM's 32k-token context)
+  - drop conversations over 110k characters (about 27k tokens), to keep training memory safe. With the 65k context, successful runs can now be longer than this, so more may be dropped; raise the limit if too few examples are left
   - keep at most 2 runs per task, fewest tool calls first, so easy tasks don't dominate
   - refuse any evaluation task id
 - **Format test (2026-11-30):** I ran the converter on the 4-minute baseline runs as a format check only, never as training data. Of 63 resolved runs, it kept 33 examples from 24 tasks, averaging 19 assistant turns and 77k characters. 25 were dropped as too long. Stage C may need a longer limit, or truncation instead of dropping.
@@ -304,11 +320,11 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
 
 - **Agent:** `agents/raw_state_sft/` is the Exp. 1 agent plus `adapter: raw_sft`.
 - **Missing-adapter guard:** `run_eval.py` now refuses to run an agent whose declared adapter is missing. Otherwise the harness would quietly serve the base model and the Exp. 2 numbers would really be Exp. 1's.
-- **Runs:** `raw_sft_12b_calls50_seed{1,2,3}`, with the Exp. 1 settings: 50 calls, 15 minutes, the same GPU list (H100, H200, A100 80 GB or L40S), 4 tasks at a time, temperature 0.2.
+- **Runs:** `raw_sft_12b_calls50_seed{1,2,3}`, with the Exp. 1 settings: 50 calls, 30 minutes, 65,536-token context, the same GPU list (H100, H200, A100 80 GB or L40S), 4 tasks at a time, temperature 0.2.
 
 **Jobs (2026-11-30):**
 - **Download** of the bf16 weights: job 7420741 (CPU).
-- **Training:** job 7420742, after collection (7420538) and the download succeed.
+- **Training:** job 7420742, after all collection jobs (7443774) have ended, whether or not each finished in time. A half that runs out of time still leaves its finished runs, and training stops itself if fewer than 50 examples are usable.
 - **Evaluation:** job 7420743, at most 2 seeds at once, after training succeeds.
 
 ## PACE job plan (2026-11-30)
@@ -317,11 +333,11 @@ At most 3 GPU jobs run at once. Phases are chained with Slurm dependencies, and 
 
 | Phase | Jobs | GPUs at once | Starts when |
 |---|---|---|---|
-| 1 | Exp. 1 baseline, seeds 1–3 (7418352) | 3 | GPUs are free |
-| 2 | Ontology seed 1 (7420536), then seeds 2–3 one at a time (7420537); collection seeds 1–2 (7420538) | 1 + 2 | Baseline ended; collection also needs SWE-Gym validation |
-| 3 | LoRA training: build the SFT data, check, train, then a serving check, all in one job (7420742) | 1 (+1 ontology) | Collection and the bf16 download succeed |
-| 4 | Exp. 2 evaluation, seeds 1–3, at most 2 at once (7420743) | 2 (+1 ontology) | Training succeeds |
-| CPU | SWE-Gym conversion (7420298), then validation (7420299); bf16 weights download (7420741) | 0 | Running or queued now |
+| Done | Exp. 1 seed 1 under the old limits (7418352_1); SWE-Gym conversion and validation (7420298, 7420299); bf16 download (7420741) | | |
+| 1 | Exp. 2 collection, 2 seeds × 2 halves, at most 2 at once (7443774) | 2 | GPUs are free |
+| 2 | LoRA training: build the SFT data, check, train, then a serving check, all in one job (7420742) | 1 | All collection jobs have ended |
+| 3 | Exp. 2 evaluation, seeds 1–3, at most 2 at once (7420743) | 2 | Training succeeds |
+| Held | Exp. 1 seeds 2–3 (7418352), ontology (7420536, 7420537). Seed 1 also needs a rerun under the new limits | up to 1 alongside phases 1–3 | Released by hand |
 
 ## Analysis method
 
@@ -341,11 +357,11 @@ python scripts/analyze_runs.py \
   
   With about 4 points of seed noise and an interval about 13 points wide, a gain should only be claimed if the paired interval excludes 0.
 - **Secondary metrics:** tool calls per issue, how runs ended, the empty-patch rate, recall@{1,3,5,10}, edit recall and precision, and graph-tool use.
-- **Keep fixed across compared conditions:** the GPU list (H100, H200, A100 80 GB or L40S, with each run's GPU recorded), 4 CPUs and 48 GB per job, concurrency (4), budgets (50 calls, 15 minutes), sampling settings, and speculative decoding (off).
+- **Keep fixed across compared conditions:** the GPU list (H100, H200, A100 80 GB or L40S, with each run's GPU recorded), 4 CPUs and 48 GB per job, concurrency (4), budgets (50 calls, 30 minutes), the 65,536-token context, sampling settings, and speculative decoding (off).
 
 ## Data still needed
 
-1. **Exp. 1 at the 50-call budget:** 3 seeds (running).
+1. **Exp. 1 at the 50-call budget:** 3 seeds under the new limits (seed 1 rerun plus held seeds 2–3).
 2. **SFT warm-start data:** successful multi-turn runs, not only reference diffs, so the model learns tool syntax. They must come from tasks outside the 112, such as SWE-Gym, to avoid training on the test set.
 3. **SWE-Gym code graphs:** these have to be built for any SWE-Gym training tasks. Reuse the benchmark's AST pipeline.
 4. **Exp. 2–5 evaluation runs:** 3 seeds × 112 tasks each, with the settings above. Save each run's archive in `reports/` and add its tables here.

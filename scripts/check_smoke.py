@@ -58,7 +58,8 @@ def main() -> None:
             problems.append(f'{log.stem}: token counter {counters}, expected gemma')
         if versions != {STATE_VERSION}:
             problems.append(f'{log.stem}: state version {versions}, expected {STATE_VERSION}')
-        if largest > DEFAULT_REQUEST_TOKENS + args.slack:
+        limit = max(c.get('request_limit') or DEFAULT_REQUEST_TOKENS for c in calls)
+        if largest > limit + args.slack:
             problems.append(f'{log.stem}: a request of {largest} tokens')
         if '<code_viewed>' not in calls[-1]['state'] and '<agent_state>' in calls[-1]['state']:
             problems.append(f'{log.stem}: the last state has no <code_viewed> section')

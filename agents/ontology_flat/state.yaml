@@ -5,4 +5,3 @@ representation: ontology_flat
 version: 2
 recent_turns: 6
 state_tokens: 10000
-request_tokens: 24000

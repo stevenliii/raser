@@ -259,8 +259,9 @@ def test_fit_request_with_dense_tokens():
         state.record('read_file', {'filepath': f'rich/m{i}.py'}, {'status': 'ok', 'content': '\u2500\x1b[1m' * 3000})
     dense = lambda text: int(len(text) / 1.3) + 1  # noqa: E731
     chunks = ['\x1b[31m' * 4000, '\u2502' * 9000, 'latest ' * 2000]
-    text, keep, budget, total = o.fit_request(state, 'structured', dense, 4000, chunks, o.DEFAULT_REQUEST_TOKENS)
-    assert total <= o.DEFAULT_REQUEST_TOKENS, total
+    limit = 24000  # a 32,768-token context, so the turns are large enough to force dropping
+    text, keep, budget, total = o.fit_request(state, 'structured', dense, 4000, chunks, limit)
+    assert total <= limit, total
     assert 1 <= keep < len(chunks) and text.startswith('<agent_state>')
     # With room to spare, nothing is dropped and the state keeps its full budget.
     text, keep, budget, total = o.fit_request(state, 'structured', o.estimate_tokens, 4000, ['short'], o.DEFAULT_REQUEST_TOKENS)

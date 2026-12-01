@@ -17,8 +17,8 @@ result so far. This plugin replaces that transcript, before every model call, wi
 
 Each field has its own share of a token budget (state.yaml: state_tokens), so no field is
 cut off by another. Within a field the newest items win. When the recent raw turns are
-large, the budget shrinks so the whole request stays under request_tokens and leaves room
-for the 8,192 output tokens.
+large, the budget shrinks so the whole request stays under the request limit and leaves
+room for the output tokens.
 
 The flat format (state.yaml: representation: ontology_flat) renders exactly the same
 selected items as plain text in the order they happened, without the five sections. It
@@ -48,9 +48,10 @@ STATE_VERSION = 2
 FORMATS = ('structured', 'flat')
 DEFAULT_STATE_TOKENS = 10000
 # The request (system prompt, tools, task prompt, state, recent turns) must leave room for
-# 8,192 output tokens in the 32,768-token context. The state shrinks to fit when the recent
-# turns are large.
-DEFAULT_REQUEST_TOKENS = 24000
+# the output in vLLM's context. run_eval.py passes the limit from --max-model-len and the
+# agent's max_output_tokens; this default is for a 65,536-token context and 8,192 output
+# tokens, less a 512-token margin. The state shrinks to fit when the recent turns are large.
+DEFAULT_REQUEST_TOKENS = 65536 - 8192 - 512
 TOOLS_TOKENS = 2000  # the nine tool declarations, about 5,600 characters
 MIN_STATE_TOKENS = 1500
 FLOOR_STATE_TOKENS = 300  # the state can shrink this far before another raw turn is dropped
@@ -601,7 +602,8 @@ class OntologyStatePlugin(BasePlugin):
                 f.write(json.dumps({'call': self.calls, 'version': STATE_VERSION, 'format': self.fmt,
                                     'raw_contents': len(contents), 'sent_contents': len(llm_request.contents),
                                     'raw_chunks_kept': keep, 'raw_chunks': len(chunks), 'state_budget': budget,
-                                    'request_tokens': request_tokens, 'token_counter': self.counter,
+                                    'request_tokens': request_tokens, 'request_limit': self.max_request_tokens,
+                                    'token_counter': self.counter,
                                     'state': state}) + '\n')
         return None
 

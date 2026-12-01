@@ -135,6 +135,8 @@ def parse_args() -> argparse.Namespace:
     server.add_argument('--endpoint', help='Use a running OpenAI-compatible server')
     parser.add_argument('--gpus', type=int, help='GPUs for vLLM; defaults to all visible')
     parser.add_argument('--port', type=int, default=8000)
+    parser.add_argument('--max-model-len', type=int, default=65536,
+                        help='vLLM context length; the first 50-call baseline seed used 32768')
     parser.add_argument(
         '--speculative-ngram', type=int, metavar='N',
         help='Propose N tokens by matching text already in the prompt (vLLM n-gram speculative decoding)',
@@ -219,7 +221,7 @@ def build_models(args: argparse.Namespace, agent_dir: Path, model: str, log_path
         host='127.0.0.1',
         tool_call_parser='gemma4',
         reasoning_parser='gemma4',
-        max_model_len=32768,
+        max_model_len=args.max_model_len,
         dtype='bfloat16' if torch.cuda.is_bf16_supported() else 'auto',
         gpu_memory_utilization=0.90,
         enable_auto_tool_choice=True,
@@ -280,6 +282,12 @@ def main() -> None:
     representation = state.get('representation', 'raw')
     if representation not in STATE_FORMATS and representation != 'raw':
         sys.exit(f'Unknown state representation in {state_path}: {representation}')
+    if representation != 'raw' and 'request_tokens' not in state:
+        # The request limit follows vLLM's context, so the state agents get the same room as
+        # raw-state agents: the context less the output tokens and a 512-token margin.
+        sampling_path = agent_dir / 'configs' / 'sampling.yaml'
+        sampling = yaml.safe_load(sampling_path.read_text(encoding='utf-8')) if sampling_path.exists() else {}
+        state['request_tokens'] = args.max_model_len - int(sampling.get('max_output_tokens', 8192)) - 512
     part_dir = run_dir / f'part-{attempts + 1:03d}'
     commit = subprocess.run(
         ['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True, check=False
@@ -345,7 +353,7 @@ def main() -> None:
     if args.task_envs:
         use_task_envs(args.task_envs.resolve())
     if representation != 'raw' and args.mode == 'agent':
-        from ontology_state import DEFAULT_REQUEST_TOKENS, DEFAULT_STATE_TOKENS
+        from ontology_state import DEFAULT_STATE_TOKENS
         from ontology_state import install as install_ontology_state
 
         install_ontology_state(
@@ -356,7 +364,7 @@ def main() -> None:
             keep_turns=int(state.get('recent_turns', 6)),
             fmt=STATE_FORMATS[representation],
             max_tokens=int(state.get('state_tokens', DEFAULT_STATE_TOKENS)),
-            max_request_tokens=int(state.get('request_tokens', DEFAULT_REQUEST_TOKENS)),
+            max_request_tokens=int(state['request_tokens']),
             tokenizer_path=args.model_path,
         )
     evaluator_class = ReferencePatchEvaluator if args.mode == 'reference' else TaskEvaluator

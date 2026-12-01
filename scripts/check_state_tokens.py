@@ -45,11 +45,14 @@ def main() -> None:
     parser.add_argument('--model', type=Path, default=ROOT / 'models/gemma-4-12b-it-qat-w4a16-ct')
     parser.add_argument('--data-dir', type=Path, default=ROOT / 'data')
     parser.add_argument('--keep-turns', type=int, default=6)
+    parser.add_argument('--max-model-len', type=int, default=65536, help="vLLM's context, as in run_eval.py")
+    parser.add_argument('--output-tokens', type=int, default=8192)
     args = parser.parse_args()
 
     from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(str(args.model))
+    limit = args.max_model_len - args.output_tokens - 512  # as run_eval.py sets it
     count = lambda text: len(tokenizer.encode(text, add_special_tokens=False))  # noqa: E731
     with open(args.data_dir / 'tasks.jsonl', encoding='utf-8') as f:
         tasks = {t['instance_id']: t for t in map(json.loads, f)}
@@ -72,7 +75,7 @@ def main() -> None:
             turns.append(turn)
             chunks = turns[-(args.keep_turns // 2):]
             # Exactly what the plugin does, with the real tokenizer as its counter.
-            text, keep, _, total = o.fit_request(state, 'structured', count, fixed, chunks, o.DEFAULT_REQUEST_TOKENS)
+            text, keep, _, total = o.fit_request(state, 'structured', count, fixed, chunks, limit)
             state_tokens = count(text)
             ratios['state'].append(len(text) / max(1, state_tokens))
             recent = ''.join(chunks)
@@ -80,7 +83,7 @@ def main() -> None:
                 ratios['turns'].append(len(recent) / max(1, count(recent)))
             dropped += keep < len(chunks)
             requests.append(total)
-            if total > o.DEFAULT_REQUEST_TOKENS:
+            if total > limit:
                 over.append((task_id, len(turns), total))
             calls += 1
 
@@ -88,7 +91,7 @@ def main() -> None:
     for name, values in ratios.items():
         print(f'  {name:<7} characters per token: median {statistics.median(values):.2f}, min {min(values):.2f}')
     print(f'  request tokens: median {statistics.median(requests):.0f}, max {max(requests)} '
-          f'(limit {o.DEFAULT_REQUEST_TOKENS}, context 32768 minus 8192 output)')
+          f'(limit {limit}: context {args.max_model_len} minus {args.output_tokens} output and a 512 margin)')
     print(f'  calls that dropped older raw turns to fit: {dropped}')
     print(f'  calls over the limit: {len(over)}')  # only possible when the latest turn alone is too large
     for task_id, call, total in sorted(over, key=lambda x: -x[2])[:10]:

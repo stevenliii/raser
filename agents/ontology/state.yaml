@@ -9,4 +9,5 @@ representation: ontology
 version: 2
 recent_turns: 6
 state_tokens: 10000    # about 3.5 characters per token
-request_tokens: 24000  # the state shrinks so the request leaves room for 8,192 output tokens
+# The request limit isn't set here: run_eval.py derives it from vLLM's context (--max-model-len)
+# less the output tokens, and records it in run.json.
