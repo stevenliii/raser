@@ -28,7 +28,17 @@ OWN_PACKAGE = {
     'Textualize/rich': 'rich',
     'psf/requests': 'requests',
     'encode/httpx': 'httpx',
+    # SWE-Gym training repositories (Exp. 2)
+    'getmoto/moto': 'moto',
+    'python/mypy': 'mypy',
+    'conan-io/conan': 'conan',
+    'pydantic/pydantic': 'pydantic',
+    'iterative/dvc': 'dvc',
+    'facebookresearch/hydra': 'hydra-core',
 }
+EVAL_REPOS = {'fastapi/fastapi', 'Textualize/rich', 'psf/requests', 'encode/httpx'}
+# Import names that differ from the package name.
+OWN_MODULE = {'facebookresearch/hydra': 'hydra'}
 # Runtime dependencies that these repos declare in setup.py rather than a readable file.
 # Requests also needs Flask below 2.3: httpbin's flasgger dependency imports names it removed.
 EXTRA_REQUIREMENTS = {
@@ -41,6 +51,21 @@ SKIP = {
     'pre-commit', 'asv', 'build', 'twine', 'wheel', 'unasync', 'importlib-metadata',
     'mkdocs', 'markdown', 'click', 'jinja2-cli',
 }
+# More development tools, skipped only for the SWE-Gym repositories.
+TRAINING_SKIP = {
+    'bandit', 'nox', 'tox', 'towncrier', 'read-version', 'yamllint', 'pylint', 'sphinx', 'pytest-benchmark',
+    'pytest-snail', 'flake8-copyright', 'packaging', 'setuptools', 'pytest-xdist', 'pytest-timeout', 'codecov',
+}
+# For the SWE-Gym repositories, source builds are allowed except for these compiled packages,
+# which must come as prebuilt wheels so their binaries match the sandbox's Linux Python 3.13.
+# A compiled package missing here fails its build, and the next attempt picks newer versions.
+COMPILED = (
+    'pyyaml', 'markupsafe', 'wrapt', 'cryptography', 'cffi', 'psutil', 'lxml', 'pydantic-core',
+    'ruamel-yaml-clib', 'charset-normalizer', 'frozenlist', 'multidict', 'yarl', 'aiohttp', 'greenlet',
+    'msgpack', 'pygit2', 'regex', 'orjson', 'ujson', 'numpy', 'pandas', 'bcrypt', 'pynacl', 'rpds-py',
+    'zstandard', 'xxhash', 'pyzmq', 'gevent', 'simplejson', 'coverage', 'setproctitle', 'propcache',
+    'jsonschema-rs', 'pycryptodome', 'pycryptodomex', 'cython', 'atomicwrites', 'mmh3', 'pyarrow',
+)
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*')
 
 
@@ -91,6 +116,39 @@ def read_requirements_file(tar: tarfile.TarFile, name: str, seen: set[str]) -> l
     return requirements
 
 
+def setup_cfg_requirements(text: str) -> list[str]:
+    """install_requires and test-like extras from setup.cfg."""
+    import configparser
+
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(text)
+    except configparser.Error:
+        return []
+    found = []
+    if parser.has_option('options', 'install_requires'):
+        found += parser.get('options', 'install_requires').splitlines()
+    if parser.has_section('options.extras_require'):
+        for extra in ('all', 'test', 'tests', 'testing', 'dev', 'server'):
+            if parser.has_option('options.extras_require', extra):
+                found += parser.get('options.extras_require', extra).splitlines()
+    return [line.split('#')[0].strip() for line in found if line.strip() and not line.strip().startswith('#')]
+
+
+def setup_py_requirements(text: str) -> list[str]:
+    """setup.py's install_requires list, when it's written as a literal list of strings."""
+    import ast
+
+    match = re.search(r'install_requires\s*=\s*(\[.*?\])', text, flags=re.S)
+    if not match:
+        return []
+    try:
+        value = ast.literal_eval(match.group(1))
+    except (ValueError, SyntaxError):
+        return []
+    return [v for v in value if isinstance(v, str)]
+
+
 def collect_requirements(snapshot: Path, repo: str) -> list[str]:
     requirements = list(EXTRA_REQUIREMENTS.get(repo, []))
     with tarfile.open(snapshot) as tar:
@@ -100,6 +158,10 @@ def collect_requirements(snapshot: Path, repo: str) -> list[str]:
             project = data.get('project', {})
             requirements += project.get('dependencies', [])
             requirements += project.get('optional-dependencies', {}).get('all', [])
+            if repo not in EVAL_REPOS:
+                # SWE-Gym repositories keep test dependencies in extras, such as dvc's `tests`.
+                for extra in ('tests', 'test', 'testing', 'dev'):
+                    requirements += project.get('optional-dependencies', {}).get(extra, [])
             for group in ('tests', 'test', 'dev'):
                 entries = data.get('dependency-groups', {}).get(group, [])
                 requirements += [entry for entry in entries if isinstance(entry, str)]
@@ -113,28 +175,52 @@ def collect_requirements(snapshot: Path, repo: str) -> list[str]:
                             continue
                         spec = spec.get('version', '*')
                     requirements.append(f'{name}{poetry_version(spec)}')
-        for name in ('requirements-tests.txt', 'requirements-dev.txt', 'requirements.txt'):
+        # Only for the SWE-Gym repositories, so the evaluation tasks' environments don't change.
+        if repo not in EVAL_REPOS and './setup.cfg' in names:
+            requirements += setup_cfg_requirements(tar.extractfile('./setup.cfg').read().decode(errors='ignore'))
+        if repo not in EVAL_REPOS and './setup.py' in names:
+            requirements += setup_py_requirements(tar.extractfile('./setup.py').read().decode(errors='ignore'))
+        extra_files = () if repo in EVAL_REPOS else (
+            'test-requirements.txt', 'conans/requirements.txt', 'requirements/dev.txt')
+        for name in ('requirements-tests.txt', 'requirements-dev.txt', 'requirements.txt', *extra_files):
             if f'./{name}' in names:
                 requirements += read_requirements_file(tar, name, set())
                 break
+        # Conan keeps its test requirements separately.
+        for name in ('conans/requirements_dev.txt', 'conans/requirements_server.txt'):
+            if repo not in EVAL_REPOS and f'./{name}' in names:
+                requirements += read_requirements_file(tar, name, set())
 
-    excluded = SKIP | {'python', OWN_PACKAGE.get(repo, '')}
+    excluded = SKIP | {'python', normalize(OWN_PACKAGE.get(repo, '') or '-')}
+    if repo not in EVAL_REPOS:
+        excluded |= TRAINING_SKIP
     kept = {}
     for requirement in requirements:
+        if repo not in EVAL_REPOS and '[' in requirement and requirement_name(requirement) == normalize(OWN_PACKAGE.get(repo, '-')):
+            continue
         name = requirement_name(requirement)
         if name and name not in excluded:
             kept[requirement] = None
     return list(kept)
 
 
-def uv_install(requirements_file: Path, target: Path, cutoff: str | None, python: str) -> str | None:
-    """Install into target and return the error text, or None on success."""
+def uv_install(requirements_file: Path, target: Path, cutoff: str | None, python: str,
+               allow_source: bool = False) -> str | None:
+    """Install into target and return the error text, or None on success.
+
+    Only prebuilt wheels are used, so compiled code always matches the sandbox. allow_source
+    (SWE-Gym repositories) also lets uv build packages from source, except COMPILED ones.
+    """
     shutil.rmtree(target, ignore_errors=True)
     command = [
         'uv', 'pip', 'install', '--target', str(target), '--python-version', python,
-        '--python-platform', 'x86_64-manylinux_2_28', '--only-binary', ':all:',
-        '--no-config', '-q', '-r', str(requirements_file),
+        '--python-platform', 'x86_64-manylinux_2_28', '--no-config', '-q', '-r', str(requirements_file),
     ]
+    if allow_source:
+        for package in COMPILED:
+            command += ['--only-binary', package]
+    else:
+        command += ['--only-binary', ':all:']
     if cutoff:
         command += ['--exclude-newer', cutoff]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -155,14 +241,18 @@ def build(task: dict, data_dir: Path, out_dir: Path, python: str) -> dict:
         requirements_file = tmp_path / 'requirements.txt'
         target = tmp_path / 'site'
         relaxed = [re.sub(r'==[^,;\s]+', '', requirement) for requirement in requirements]
-        attempts = (
+        attempts = [
             ('date_cutoff', requirements, task['created_at']),
             ('date_cutoff_relaxed_pins', relaxed, task['created_at']),
             ('latest_relaxed_pins', relaxed, None),
-        )
+        ]
+        if repo not in EVAL_REPOS:
+            # Old upper bounds often have no Python 3.13 wheels. Validation drops tasks this breaks.
+            unpinned = sorted({requirement_name(r) for r in requirements if ';' not in r} - {''})
+            attempts.append(('latest_unpinned', unpinned, None))
         for status, attempt, cutoff in attempts:
             requirements_file.write_text('\n'.join(attempt) + '\n', encoding='utf-8')
-            error = uv_install(requirements_file, target, cutoff, python)
+            error = uv_install(requirements_file, target, cutoff, python, allow_source=repo not in EVAL_REPOS)
             if error is None:
                 entry['status'] = status
                 entry['cutoff'] = cutoff
@@ -175,7 +265,9 @@ def build(task: dict, data_dir: Path, out_dir: Path, python: str) -> dict:
         # A dependency can pull in the repo's own package, which must not hide the task's code.
         own = OWN_PACKAGE.get(repo)
         if own:
-            for path in list(target.glob(f'{own}')) + list(target.glob(f'{own}-*.dist-info')):
+            module = OWN_MODULE.get(repo, own)
+            dist = own.replace('-', '_')
+            for path in list(target.glob(module)) + list(target.glob(f'{dist}-*.dist-info')):
                 shutil.rmtree(path, ignore_errors=True)
 
         with tarfile.open(out_dir / f'{instance_id}.tar', 'w') as archive:

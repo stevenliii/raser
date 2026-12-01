@@ -1,0 +1,17 @@
+# Exp. 2: Gemma 4 with the raw text state and the LoRA adapter from rejection-sampling SFT.
+name: raw_state_sft
+model: gemma-4-12b-it-qat-w4a16-ct
+# Filled by slurm/train_sft.sbatch (scripts/train_sft.py).
+adapter: raw_sft
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+  - get_code_neighbors
+  - search_similar_code
+  - get_code_subgraph
+generate_content_config: !include configs/sampling.yaml

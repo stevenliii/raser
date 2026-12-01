@@ -229,3 +229,6 @@ models/
 results/
 envs/
 submission*.zip
+
+# Exp. 2 SWE-Gym package environments
+envs_swegym/

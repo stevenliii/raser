@@ -14,8 +14,8 @@ Only download the full dataset and model weights on PACE.
 ## Before you start
 
 - Accept the [competition rules](https://www.kaggle.com/competitions/gemma-4-developer-agent/rules) with your own Kaggle account.
-- Create a Kaggle API token and save it as `~/.kaggle/kaggle.json`, with permissions set to `600`.
-- Install [uv](https://docs.astral.sh/uv/) and the Kaggle CLI (`uv tool install kaggle`) on your laptop.
+- Create a Kaggle API token under Settings and save it with permissions set to `600`. New tokens go in `~/.kaggle/access_token`; older ones are `~/.kaggle/kaggle.json`. Either works.
+- Install [uv](https://docs.astral.sh/uv/) and the Kaggle CLI (`uv tool install kaggle --with six`) on your laptop.
 
 ## 1. Build the sandbox image on your laptop
 
@@ -44,7 +44,7 @@ BASHRC
 source ~/.bashrc
 
 curl -LsSf https://astral.sh/uv/install.sh | sh
-uv tool install kaggle
+uv tool install kaggle --with six
 
 cd ~/scratch
 git clone https://github.com/stevenliii/raser.git
@@ -55,14 +55,14 @@ mkdir -p data results/slurm ~/.kaggle
 **On your laptop,** copy your Kaggle token and the sandbox image, replacing `<username>`:
 
 ```bash
-scp ~/.kaggle/kaggle.json <username>@login-ice.pace.gatech.edu:~/.kaggle/
+scp ~/.kaggle/access_token <username>@login-ice.pace.gatech.edu:~/.kaggle/   # or kaggle.json
 scp data/sandbox_image.tar <username>@login-ice.pace.gatech.edu:~/scratch/raser/data/
 ```
 
 **On PACE,** install the harness and vLLM, then download the data and weights:
 
 ```bash
-chmod 600 ~/.kaggle/kaggle.json
+chmod 600 ~/.kaggle/*
 scripts/setup_env.sh --gpu
 source .venv/bin/activate
 sbatch slurm/download_data.sbatch
@@ -144,7 +144,7 @@ RUN_NAME=spec_on sbatch -t 01:00:00 slurm/baseline.sbatch --limit 5 --speculativ
 
 The second job uses another port in case both land on the same node. Compare the generation throughput in each run's `vllm.log`, and `duration_seconds` and `tool_calls` in `task_results.jsonl`. Five tasks is a small sample, so look for a large difference.
 
-The job asks for one A100. To use another GPU, add `--gres=gpu:<type>:1`, such as `h100`, `h200`, `l40s` or `a40`. Don't use `v100`, which doesn't support the `bfloat16` format this model needs, and `rtx_6000` has the same limitation as far as we know. Don't use `mi210` or `r9700`, which are AMD cards. If a job waits for a long time, ask for less: a shorter time limit with `-t`, and fewer CPUs with `-c 8 --mem=64G` and `CONCURRENCY=1`. Resubmit a job to resume it.
+The job asks for 4 CPUs, 48 GB and the first free GPU among H100, H200 (PACE's `HX00` feature covers both), A100 80 GB and L40S. Accepting several types lets a job start sooner when our scheduling priority is low. Runs end at 50 tool calls, so the GPU changes speed rather than results, and each job log starts with the GPU it got. Use the same list for every experiment you compare. To change it, edit the `--constraint` line in the job script. Don't use `v100`, which doesn't support the `bfloat16` format this model needs, and `rtx_6000` has the same limitation as far as we know. Don't use `mi210` or `r9700`, which are AMD cards. If a job waits for a long time, ask for less: a shorter time limit with `-t`, or `-c 2 --mem=32G` with `CONCURRENCY=1`. Resubmit a job to resume it.
 
 Always use `scripts/run_eval.py` rather than `swegemma eval`, because the CLI ignores `eval_config.yaml` and leaves out context compaction and caching.
 
@@ -212,7 +212,7 @@ The 95% bootstrap interval across tasks is 12.5% to 25.6%. By repo, `fastapi` sc
 | Symptom | Fix |
 |---|---|
 | `Disk quota exceeded` during an install | Check that `UV_CACHE_DIR` points to scratch, then delete `~/.cache/uv` |
-| `kaggle: command not found` | Run `source ~/.bashrc`, or install it with `uv tool install kaggle` |
+| `kaggle: command not found` | Run `source ~/.bashrc`, or install it with `uv tool install kaggle --with six` |
 | Job can't find `data/sandbox_image.tar` | Build it on your laptop and copy it to PACE |
 | A job waits with `DependencyNeverSatisfied` | The job before it failed. Check its log, then `scancel` the waiting job |
 | Correct patches fail with `--sandbox subprocess` | That sandbox skips test dependency installation, so use it only to debug the harness |

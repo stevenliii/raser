@@ -1,0 +1,6 @@
+# State representation, read by scripts/run_eval.py. Everything else matches agents/gemma_baseline.
+# ontology: before each model call, the raw transcript is replaced by the task prompt, an
+# <agent_state> block (f_task, f_semantic, f_structural, f_dynamic, f_history) and the last
+# few raw turns. See scripts/ontology_state.py.
+representation: ontology
+recent_turns: 6

@@ -20,6 +20,7 @@ import contextvars
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -256,6 +257,12 @@ def main() -> None:
     if len(declared) != 1 or not declared <= ALLOWED_MODELS:
         sys.exit(f'Agent must declare exactly one allowed model, found {sorted(declared)}')
     model = next(iter(declared))
+    # An agent that names an adapter must have it, or the run would quietly use the base model.
+    wanted = {m for path in agent_dir.rglob('*.yaml')
+              for m in re.findall(r'^\s*adapter:\s*([A-Za-z0-9][A-Za-z0-9._-]*)', path.read_text(encoding='utf-8'), re.M)}
+    found = set((getattr(discover_adapters(str(agent_dir)), 'adapters', None) or {}).keys())
+    if args.mode == 'agent' and wanted - found:
+        sys.exit(f'Agent declares adapters {sorted(wanted - found)} that are missing from {agent_dir}/adapters')
 
     budgets = yaml.safe_load((agent_dir / 'eval_config.yaml').read_text(encoding='utf-8'))['evaluation']
     part_dir = run_dir / f'part-{attempts + 1:03d}'
@@ -326,6 +333,20 @@ def main() -> None:
     )
     if args.task_envs:
         use_task_envs(args.task_envs.resolve())
+    state_path = agent_dir / 'state.yaml'
+    state = yaml.safe_load(state_path.read_text(encoding='utf-8')) if state_path.exists() else {}
+    if state.get('representation', 'raw') == 'ontology' and args.mode == 'agent':
+        from ontology_state import install as install_ontology_state
+
+        install_ontology_state(
+            data_dir=args.data_dir,
+            part_dir=part_dir,
+            current_task=CURRENT_TASK,
+            max_tool_calls=int(budgets['max_tool_calls']),
+            keep_turns=int(state.get('recent_turns', 6)),
+        )
+    elif state.get('representation', 'raw') != 'raw':
+        sys.exit(f'Unknown state representation in {state_path}: {state["representation"]}')
     evaluator_class = ReferencePatchEvaluator if args.mode == 'reference' else TaskEvaluator
     try:
         result = asyncio.run(evaluator_class(config).run())
