@@ -5,11 +5,11 @@
 # Needs tasks/swegym_valid.json from slurm/validate_swegym.sbatch. Resubmit an index to resume it.
 #   sbatch --array=1-4%2 slurm/collect_swegym.sbatch
 # Then: python scripts/build_sft_data.py results/collect_raw_seed* --out data/sft/raw_state.jsonl
-# Collection isn't a compared run, so it takes any H100, H200, A100 80 GB or L40S.
+# Collection isn't a compared run, so it takes any H100, H200, A100 (80 or 40 GB) or L40S.
 #SBATCH --job-name=raser-collect
 #SBATCH --partition=ice-gpu
 #SBATCH --gres=gpu:1
-#SBATCH --constraint=HX00|A100-80GB|L40S
+#SBATCH --constraint=HX00|A100-80GB|A100-40GB|L40S
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=48G
 #SBATCH --time=08:00:00

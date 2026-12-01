@@ -67,7 +67,7 @@ The valid list is `tasks/valid_tasks.json`. Many of the 17 excluded tasks need n
 | State | Raw text: system prompt, issue, and the linear transcript of tool calls and outputs. ADK compacts events every 15 turns. No in-context examples are retrieved |
 | Sampling | temperature 0.2, top-p 0.95, up to 8192 output tokens, thinking budget 4096 |
 | Seeds | 1, 2, 3 (repeats of the same configuration; sampling differs between them) |
-| Hardware | 4-minute runs: 1 × A100 40 GB, 16 CPUs. 50-call baseline, ontology and Exp. 2 evaluation: 1 × H100, H200, A100 80 GB or L40S, whichever is free first, with 4 CPUs and 48 GB. These were lowered from 8 CPUs and 64 GB while queued on 2026-11-30, because the H100/H200 nodes had idle GPUs but no free CPUs. Later that day the GPU list was broadened from H100/H200 only, because low fair-share priority kept the jobs waiting. Record each seed's GPU from the first line of its job log. Both: 4 tasks at a time |
+| Hardware | 4-minute runs: 1 × A100 40 GB, 16 CPUs. 50-call baseline, ontology and Exp. 2 evaluation: 1 × H100, H200, A100 80 GB, A100 40 GB (added 2026-11-30) or L40S, whichever is free first, with 4 CPUs and 48 GB. These were lowered from 8 CPUs and 64 GB while queued on 2026-11-30, because the H100/H200 nodes had idle GPUs but no free CPUs. Later that day the GPU list was broadened from H100/H200 only, because low fair-share priority kept the jobs waiting. Record each seed's GPU from the first line of its job log. Both: 4 tasks at a time |
 
 ## Exp. 1 results, 4-minute budget (2026-11-05)
 
@@ -320,7 +320,7 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
 
 - **Agent:** `agents/raw_state_sft/` is the Exp. 1 agent plus `adapter: raw_sft`.
 - **Missing-adapter guard:** `run_eval.py` now refuses to run an agent whose declared adapter is missing. Otherwise the harness would quietly serve the base model and the Exp. 2 numbers would really be Exp. 1's.
-- **Runs:** `raw_sft_12b_calls50_seed{1,2,3}`, with the Exp. 1 settings: 50 calls, 30 minutes, 65,536-token context, the same GPU list (H100, H200, A100 80 GB or L40S), 4 tasks at a time, temperature 0.2.
+- **Runs:** `raw_sft_12b_calls50_seed{1,2,3}`, with the Exp. 1 settings: 50 calls, 30 minutes, 65,536-token context, the same GPU list (H100, H200, A100 80 GB, A100 40 GB or L40S), 4 tasks at a time, temperature 0.2.
 
 **Jobs (2026-11-30):**
 - **Download** of the bf16 weights: job 7420741 (CPU).
@@ -357,7 +357,7 @@ python scripts/analyze_runs.py \
   
   With about 4 points of seed noise and an interval about 13 points wide, a gain should only be claimed if the paired interval excludes 0.
 - **Secondary metrics:** tool calls per issue, how runs ended, the empty-patch rate, recall@{1,3,5,10}, edit recall and precision, and graph-tool use.
-- **Keep fixed across compared conditions:** the GPU list (H100, H200, A100 80 GB or L40S, with each run's GPU recorded), 4 CPUs and 48 GB per job, concurrency (4), budgets (50 calls, 30 minutes), the 65,536-token context, sampling settings, and speculative decoding (off).
+- **Keep fixed across compared conditions:** the GPU list (H100, H200, A100 80 GB, A100 40 GB or L40S, with each run's GPU recorded), 4 CPUs and 48 GB per job, concurrency (4), budgets (50 calls, 30 minutes), the 65,536-token context, sampling settings, and speculative decoding (off).
 
 ## Data still needed
 
