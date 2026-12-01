@@ -46,6 +46,11 @@ def main() -> None:
         error = str(row.get('error') or '')
         if error and not error.startswith('Agent exceeded'):
             problems.append(f'{row["instance_id"]}: {error[:200]}')
+    errors = [c for c in calls if 'error' in c]
+    calls = [c for c in calls if 'error' not in c]
+    if errors:
+        problems.append(f'{len(errors)} plugin errors (first: {errors[0]["error"]}); see "traceback" in the fusion logs')
+        print(errors[0].get('traceback', ''))
     if not calls:
         problems.append('no fusion logs: the plugin never ran')
     else:
@@ -53,7 +58,8 @@ def main() -> None:
         tokens = [c['request_tokens'] for c in calls if c.get('request_tokens')]
         print(f'{len(calls)} model calls, {injected:.0%} with a block, '
               f'mean block {sum(c["block_chars"] for c in calls) / len(calls):.0f} characters, '
-              f'max request {max(tokens) if tokens else "not counted"} tokens')
+              f'max request {max(tokens) if tokens else "not counted"} tokens, '
+              f'slowest selection {max(c.get("seconds", 0) for c in calls):.2f}s')
         print('First selection:', calls[0]['chosen_names'])
         if injected < args.min_injected:
             problems.append(f'only {injected:.0%} of calls got a block')

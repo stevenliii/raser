@@ -136,7 +136,7 @@ def build_examples(args, tasks: dict, ids: list[str], embedder) -> tuple[list[di
                 'pool': torch.tensor([union[i] for i in pool]), 'flags': torch.tensor(flags, dtype=torch.float32),
                 'gold': torch.tensor([p for p, i in enumerate(pool) if i in gold]),
                 'gold_in_pool': bool(in_pool), 'live': live,
-                'cosine': index.unit[pool] @ torch.nn.functional.normalize(query, dim=0),
+                'cosine': index.cosine(query, pool),
                 'gold_files': fs.gold_files(task['patch']), 'paths': [index.paths[i] for i in pool],
             })
         rows = torch.tensor(list(union), dtype=torch.long)
@@ -287,7 +287,7 @@ def load_groups(args, tasks: dict) -> dict[str, list[dict]]:
             if not log.exists():
                 continue
             calls = [c for c in map(json.loads, filter(str.strip, log.read_text(encoding='utf-8').splitlines()))
-                     if c['chosen'] and c['injected']]
+                     if 'error' not in c and c['chosen'] and c['injected']]
             groups[row['instance_id']].append({'reward': float(bool(row.get('resolved'))), 'calls': calls,
                                                'run': f'{part.parent.name}/{part.name}'})
     return groups

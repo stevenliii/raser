@@ -34,6 +34,9 @@ import json
 import re
 import sys
 import tarfile
+import threading
+import time
+import traceback
 import zlib
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -77,6 +80,8 @@ VIEW_CMD = re.compile(r'^\s*(cat|head|tail|nl|sed\s+-n|less|more)\b')
 PY_PATH = re.compile(r'[\w./-]+\.py\b')
 LEADING_CD = re.compile(r'^\s*cd\s+\S+\s*&&\s*')
 MAX_ENTITIES = 30000
+CONTEXT_ITEM_CHARS = 4000     # embeddings read only the first 256 tokens; this keeps logs small
+INDEX_CACHE_SIZE = 8
 
 
 # --------------------------------------------------------------------------- embeddings
@@ -291,7 +296,9 @@ class CodeIndex:
         self.embedder = meta['embedder']
         self.names, self.paths, self.kinds, self.texts = meta['names'], meta['paths'], meta['kinds'], meta['texts']
         self.emb = torch.from_numpy(arrays['emb'])  # float16; the encoder casts the rows it uses
-        self.unit = torch.nn.functional.normalize(self.emb.float(), dim=1)
+        norms = torch.cat([self.emb[i:i + 4096].float().norm(dim=1) for i in range(0, len(self.emb), 4096)]) \
+            if len(self.emb) else torch.zeros(0)
+        self.inv_norm = 1.0 / norms.clamp(min=1e-6)
         self.start, self.end = arrays['start'], arrays['end']
         ptr, idx = arrays['nbr_ptr'], arrays['nbr_idx']
         self.neighbors = [idx[ptr[i]:ptr[i + 1]].tolist() for i in range(len(self.names))]
@@ -306,6 +313,34 @@ class CodeIndex:
 
     def overlapping(self, path: str, start: int, end: int) -> list[int]:
         return [i for i in self.by_path.get(path, []) if self.start[i] <= end and start <= self.end[i]]
+
+    def cosine(self, query: torch.Tensor, rows: list[int] | None = None) -> torch.Tensor:
+        """Cosine similarity of entities (all, or `rows`) to a query, in chunks to bound memory."""
+        query = query.float() / query.float().norm().clamp(min=1e-6)
+        if rows is not None:
+            idx = torch.tensor(rows, dtype=torch.long)
+            return (self.emb[idx].float() @ query) * self.inv_norm[idx]
+        parts = [(self.emb[i:i + 4096].float() @ query) for i in range(0, len(self.emb), 4096)]
+        return (torch.cat(parts) if parts else torch.zeros(0)) * self.inv_norm
+
+
+_INDEX_CACHE: OrderedDict = OrderedDict()
+_INDEX_LOCK = threading.Lock()
+
+
+def load_index(index_dir: Path, instance_id: str) -> CodeIndex:
+    """Indexes of recent tasks, so finished tasks don't keep theirs in memory."""
+    key = (str(index_dir), instance_id)
+    with _INDEX_LOCK:
+        if key in _INDEX_CACHE:
+            _INDEX_CACHE.move_to_end(key)
+            return _INDEX_CACHE[key]
+    index = CodeIndex(index_dir, instance_id)
+    with _INDEX_LOCK:
+        _INDEX_CACHE[key] = index
+        while len(_INDEX_CACHE) > INDEX_CACHE_SIZE:
+            _INDEX_CACHE.popitem(last=False)
+    return index
 
 
 def changed_lines(patch: str) -> dict[str, set[int]]:
@@ -369,6 +404,13 @@ def _output(result: dict) -> str:
     return text or str(result.get('error_message') or result.get('error') or '')
 
 
+def _int(value: Any, default: int) -> int:
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return default
+
+
 def _repo_path(path: Any) -> str:
     return str(path or '').removeprefix('/workspace/').removeprefix('./')
 
@@ -396,7 +438,7 @@ class Recorder:
         target = path
         if tool == 'read_file' and path:
             if ok:
-                start = int(result.get('start_line') or args.get('start_line') or 1)
+                start = _int(result.get('start_line'), _int(args.get('start_line'), 1))
                 text = str(result.get('content') or '')
                 self.views.append((path, start, start + text.count('\n'), text))
                 self.views = self.views[-20:]
@@ -428,9 +470,9 @@ class Recorder:
         for i in range(0, min(len(problem), TASK_CHUNK_CHARS * TASK_CHUNKS), TASK_CHUNK_CHARS):
             items.append(('task', problem[i:i + TASK_CHUNK_CHARS]))
         for path, start, end, text in self.views[-CODE_ITEMS:]:
-            items.append(('code', f'{path} lines {start}-{end}\n{text}'))
+            items.append(('code', f'{path} lines {start}-{end}\n{text}'[:CONTEXT_ITEM_CHARS]))
         for path, diff in self.edits[-EDIT_ITEMS:]:
-            items.append(('code', f'edit to {path}\n{diff}'))
+            items.append(('code', f'edit to {path}\n{diff}'[:CONTEXT_ITEM_CHARS]))
         for action in self.actions[-HISTORY_ITEMS:]:
             items.append(('history', action))
         if self.last_output:
@@ -479,7 +521,7 @@ def candidate_pool(index: CodeIndex, query: torch.Tensor, rec: Recorder, named: 
     for i in neighbors[:POOL_NEIGHBORS]:
         add(i, 1)
     if len(index):
-        sims = index.unit @ (query / query.norm().clamp(min=1e-6))
+        sims = index.cosine(query)
         for i in sims.topk(min(POOL_RETRIEVED, len(index))).indices.tolist():
             add(i, None)
     ids = list(pool)
@@ -572,7 +614,12 @@ def inject(contents: list, block: str) -> list:
 # --------------------------------------------------------------------------- plugin
 
 class FusionPolicy:
-    """Shared by every task in a run: the encoder, the embedder and the selection settings."""
+    """Shared by every task in a run: the encoder, the embedder and the selection settings.
+
+    Tasks run concurrently, and a Hugging Face tokenizer can fail ("Already borrowed") when two
+    threads use it at once, so each decision (embedding, scoring, token counting) holds a lock.
+    A decision takes tens of milliseconds, next to seconds per model call.
+    """
 
     def __init__(self, encoder: FusionEncoder, embedder, *, mode: str, temperature: float, top_k: int,
                  block_chars: int, max_request_tokens: int, count_tokens=None, encoder_sha: str = ''):
@@ -584,14 +631,33 @@ class FusionPolicy:
         self.block_chars, self.max_request_tokens = block_chars, max_request_tokens
         self.count = count_tokens
         self.encoder_sha = encoder_sha
+        self.lock = threading.Lock()
 
     @torch.no_grad()
     def select(self, problem: str, rec: Recorder, index: CodeIndex, generator) -> tuple[Features, list[int]]:
-        feats = featurize(self.embedder, problem, rec, index)
-        if not feats.pool:
-            return feats, []
-        logits = score(self.encoder, feats, index)
-        return feats, choose(logits, self.top_k, self.mode, self.temperature, generator).tolist()
+        with self.lock:
+            feats = featurize(self.embedder, problem, rec, index)
+            if not feats.pool:
+                return feats, []
+            logits = score(self.encoder, feats, index)
+            return feats, choose(logits, self.top_k, self.mode, self.temperature, generator).tolist()
+
+    def decide(self, problem: str, rec: Recorder, index: CodeIndex, generator, request_text: str) -> dict:
+        """Select entities and render the largest block that keeps the request under the limit."""
+        feats, chosen = self.select(problem, rec, index, generator)
+        ids = [feats.pool[p] for p in chosen]
+        block, shown, request_tokens = '', [], None
+        with self.lock:
+            if ids and self.count:
+                request_tokens = TOOLS_TOKENS + self.count(request_text)
+            shown = list(ids)
+            while shown:
+                block = render_block(index, shown, self.block_chars)
+                if not self.count or request_tokens + self.count(block) <= self.max_request_tokens:
+                    break
+                shown, block = shown[:-1], ''
+        return {'feats': feats, 'chosen': chosen, 'ids': ids, 'shown': shown if block else [],
+                'block': block, 'request_tokens': request_tokens}
 
 
 try:
@@ -603,59 +669,84 @@ except ImportError:  # training and index jobs don't need the harness
 
 
 class FusionStatePlugin(BasePlugin):
-    """Record tool calls; before each model call, add the encoder's selection to the request."""
+    """Record tool calls; before each model call, add the encoder's selection to the request.
 
-    def __init__(self, *, task_id: str, problem: str, index: CodeIndex, policy: FusionPolicy,
-                 log_path: Path | None, seed: int = 0):
+    The plugin never raises: any error is written to the task's log and the request goes to
+    the model unchanged, so a bug here costs one block, not the task.
+    """
+
+    def __init__(self, *, task_id: str, problem: str, index: CodeIndex | None = None, policy: FusionPolicy,
+                 log_path: Path | None, seed: int = 0, index_dir: Path | None = None):
         super().__init__(name='fusion_state')
-        self.task_id, self.problem, self.index, self.policy = task_id, problem, index, policy
+        self.task_id, self.problem, self.policy = task_id, problem, policy
+        self._index, self.index_dir = index, index_dir
         self.rec = Recorder()
         self.log_path = log_path
         self.calls = 0
+        self.errors = 0
         self.generator = torch.Generator().manual_seed(zlib.crc32(f'{seed}:{task_id}'.encode()))
 
+    @property
+    def index(self) -> CodeIndex:
+        # Loaded through a small cache, so a finished task's plugin doesn't pin its index in memory.
+        return self._index if self._index is not None else load_index(self.index_dir, self.task_id)
+
+    def _log(self, record: dict) -> None:
+        if not self.log_path:
+            return
+        try:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.log_path, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(record, default=str) + '\n')
+        except OSError:
+            pass
+
+    def _error(self, where: str) -> None:
+        self.errors += 1
+        self._log({'call': self.calls, 'version': STATE_VERSION, 'error': where,
+                   'traceback': traceback.format_exc(limit=8)})
+
+    def _record(self, tool, tool_args, result) -> None:
+        try:
+            self.rec.record(getattr(tool, 'name', str(tool)), dict(tool_args or {}), result)
+        except Exception:  # noqa: BLE001
+            self._error('record')
+
     async def after_tool_callback(self, *, tool, tool_args, tool_context, result):
-        self.rec.record(getattr(tool, 'name', str(tool)), dict(tool_args or {}), result)
+        self._record(tool, tool_args, result)
         return None
 
     async def on_tool_error_callback(self, *, tool, tool_args, tool_context, error):
-        self.rec.record(getattr(tool, 'name', str(tool)), dict(tool_args or {}),
-                        {'status': 'error', 'error': f'{type(error).__name__}: {error}'})
+        self._record(tool, tool_args, {'status': 'error', 'error': f'{type(error).__name__}: {error}'})
         return None
 
     async def before_model_callback(self, *, callback_context, llm_request):
-        contents = list(llm_request.contents or [])
-        if not contents:
-            return None
-        self.calls += 1
-        feats, chosen = await asyncio.to_thread(self.policy.select, self.problem, self.rec, self.index, self.generator)
-        ids = [feats.pool[p] for p in chosen]
-        block, request_tokens = '', None
-        if ids:
-            count = self.policy.count
-            if count:
-                system = llm_request.config.system_instruction if llm_request.config else None
-                request_tokens = TOOLS_TOKENS + count(str(system or '')) + count(content_text(contents))
-            shown = list(ids)
-            while shown:
-                block = render_block(self.index, shown, self.policy.block_chars)
-                if not count or request_tokens + count(block) <= self.policy.max_request_tokens:
-                    break
-                shown, block = shown[:-1], ''
-            if block:
-                llm_request.contents = inject(contents, block)
-                self.rec.shown.update(shown)
-        if self.log_path:
-            self.log_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.log_path, 'a', encoding='utf-8') as f:
-                f.write(json.dumps({
-                    'call': self.calls, 'version': STATE_VERSION, 'mode': self.policy.mode,
-                    'temperature': self.policy.temperature, 'top_k': self.policy.top_k,
-                    'encoder_sha256': self.policy.encoder_sha, 'context': feats.context, 'pool': feats.pool,
-                    'flags': feats.flags.int().tolist(), 'chosen': chosen,
-                    'chosen_names': [self.index.names[i] for i in ids], 'injected': bool(block),
-                    'block_chars': len(block), 'request_tokens': request_tokens,
-                }) + '\n')
+        try:
+            contents = list(llm_request.contents or [])
+            if not contents or contents[-1].role == 'model':
+                return None
+            self.calls += 1
+            started = time.time()
+            system = llm_request.config.system_instruction if llm_request.config else None
+            request_text = str(system or '') + '\n' + content_text(contents)
+            index = self.index
+            out = await asyncio.to_thread(self.policy.decide, self.problem, self.rec, index, self.generator,
+                                          request_text)
+            if out['block']:
+                llm_request.contents = inject(contents, out['block'])
+                self.rec.shown.update(out['shown'])
+            feats = out['feats']
+            self._log({
+                'call': self.calls, 'version': STATE_VERSION, 'mode': self.policy.mode,
+                'temperature': self.policy.temperature, 'top_k': self.policy.top_k,
+                'encoder_sha256': self.policy.encoder_sha, 'context': feats.context, 'pool': feats.pool,
+                'flags': feats.flags.int().tolist(), 'chosen': out['chosen'],
+                'chosen_names': [index.names[i] for i in out['ids']], 'injected': bool(out['block']),
+                'shown': len(out['shown']), 'block_chars': len(out['block']),
+                'request_tokens': out['request_tokens'], 'seconds': round(time.time() - started, 3),
+            })
+        except Exception:  # noqa: BLE001
+            self._error('before_model')
         return None
 
 
@@ -699,10 +790,10 @@ def install(*, data_dir: Path, part_dir: Path, current_task, state: dict, encode
 
     def app_with_state(**kwargs):
         task_id = current_task.get()
-        index = CodeIndex(index_dir, task_id)
+        index = load_index(index_dir, task_id)
         if index.embedder != embedder.name:
             raise RuntimeError(f'{task_id}: index built with {index.embedder}, running with {embedder.name}')
-        plugin = FusionStatePlugin(task_id=task_id, problem=tasks[task_id]['problem_statement'], index=index,
+        plugin = FusionStatePlugin(task_id=task_id, problem=tasks[task_id]['problem_statement'], index_dir=index_dir,
                                    policy=policy, log_path=part_dir / 'fusion' / f'{task_id}.jsonl', seed=seed or 0)
         # First, because a plugin that returns a value stops later plugins' callbacks.
         kwargs['plugins'] = [plugin, *kwargs.get('plugins', [])]

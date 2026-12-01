@@ -338,3 +338,52 @@ def test_embedding_table_and_bag_mean(tmp_path):
                           str(tmp_path / 'model-00001.safetensors'))
     with pytest.raises(SystemExit, match='embed_tokens'):
         fs.load_embedding_table(tmp_path)
+
+
+def test_plugin_never_breaks_a_task(dataset, tmp_path):
+    """Plugin errors are logged and the request goes out unchanged; odd tool results are fine."""
+    types = pytest.importorskip('google.genai.types')
+    index = fs.CodeIndex(dataset / 'fusion_index', 'synth_3')
+    log = tmp_path / 'fusion' / 'synth_3.jsonl'
+    plugin = fs.FusionStatePlugin(task_id='synth_3', problem='fix it', index=index, policy=_policy(), log_path=log)
+
+    class Tool:
+        name = 'read_file'
+    for result in ({'status': 'ok', 'content': 'x', 'start_line': 'abc'}, None, 'plain text', {'status': 'error'}):
+        asyncio.run(plugin.after_tool_callback(tool=Tool(), tool_args={'filepath': 'pkg/core.py'},
+                                               tool_context=None, result=result))
+    asyncio.run(plugin.on_tool_error_callback(tool=Tool(), tool_args=None, tool_context=None, error=ValueError('x')))
+    assert len(plugin.rec.actions) == 5 and plugin.errors == 0
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('boom')
+    plugin.policy.decide = broken
+    prompt = types.Content(role='user', parts=[types.Part(text='Fix the issue.')])
+    request = _Request([prompt])
+    asyncio.run(plugin.before_model_callback(callback_context=None, llm_request=request))
+    assert request.contents == [prompt] and plugin.errors == 1
+    record = json.loads(log.read_text().splitlines()[-1])
+    assert record['error'] == 'before_model' and 'boom' in record['traceback']
+
+    model_turn = types.Content(role='model', parts=[types.Part(text='thinking')])
+    request = _Request([prompt, model_turn])
+    asyncio.run(plugin.before_model_callback(callback_context=None, llm_request=request))
+    assert request.contents == [prompt, model_turn], 'a request ending on a model turn is left alone'
+
+
+def test_concurrent_decisions_and_index_cache(dataset):
+    """Four tasks deciding at once (as with concurrency 4) all succeed, and the index cache is bounded."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    policy = _policy()
+    indexes = [fs.load_index(dataset / 'fusion_index', f'synth_{n}') for n in range(4)]
+    with ThreadPoolExecutor(4) as pool:
+        outs = list(pool.map(lambda ix: policy.decide('fix `format_cookie`', fs.Recorder(), ix, None, 'request'),
+                             indexes * 5))
+    assert all(o['block'] for o in outs)
+    for n in range(20):
+        fs.load_index(dataset / 'fusion_index', f'synth_{n}')
+    assert len(fs._INDEX_CACHE) <= fs.INDEX_CACHE_SIZE
+    index = indexes[0]
+    full = index.cosine(torch.ones(index.emb.shape[1]))
+    assert torch.allclose(full[[1, 3]], index.cosine(torch.ones(index.emb.shape[1]), [1, 3]), atol=1e-5)

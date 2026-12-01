@@ -4,7 +4,7 @@ Where each experiment stands and what comes next. Update your section whenever y
 
 **Final report due:** Friday, December 4, 2026.
 
-Last updated: 2026-11-30.
+Last updated: 2026-12-01.
 
 ## Status
 
@@ -13,7 +13,7 @@ Last updated: 2026-11-30.
 | 1 | Frozen Gemma, raw state | Ronald | `main` | **Done** with the 4-minute limit: 18.8%. 50-call rerun `baseline_12b_calls50_seed{1,2,3}` queued by Dylan (job 7418352) |
 | 2 | Trained raw state (rejection-sampling SFT) | Dylan | `exp2-raw-state` | SWE-Gym tasks ready (236). Collection (7420538), training (7420742) and evaluation (7420743) queued |
 | 3 | Ontological state | Ronald | `exp3-ontology-state` | Frozen version 2 built and tested offline. Smoke test queued (job 7444955) |
-| 4 | Learned fusion | Steven | `exp4-learned-fusion` | Built and tested offline (`tests/test_fusion_state.py`, 11 tests). Nothing submitted on PACE yet. See [Experiment 4](#experiment-4-learned-fusion) |
+| 4 | Learned fusion | Steven | `exp4-learned-fusion` | Index built and encoder warm-started on PACE (held-out file@5 61.6% vs 17.4% for cosine retrieval, 23 tasks). Frozen evaluation, 3 seeds, queued on `coc-gpu` (array 7448803). See [Experiment 4](#experiment-4-learned-fusion) |
 | 5 | Combined | n/a | not started | Not started; follows Exp 4 |
 
 `exp3-ontology-state` is built on `exp2-raw-state`, which is built on `main`. Start new work from `exp3-ontology-state` until they're merged into `main`.
@@ -60,6 +60,7 @@ Branch `exp4-learned-fusion`, built on `exp3-ontology-state`. Reasons for each c
 | 0. SWE-Gym data | Copy Dylan's `data/swegym`, `envs_swegym`, `tasks/swegym_valid.json` (and `results/collect_raw_seed*` once collected), or rebuild: `jid=$(sbatch --parsable slurm/prepare_swegym.sbatch); sbatch --dependency=afterok:$jid slurm/validate_swegym.sbatch` | | CPU, several hours if rebuilt |
 | 1. Index | `sbatch slurm/build_fusion_index.sbatch` | QAT weights, `data/snapshots`, step 0 | CPU, about 1 hour |
 | 2. Warm start | `sbatch slurm/train_fusion.sbatch warmstart` | Step 1 | CPU, under 1 hour |
+| 2b. Preflight | `sbatch slurm/preflight_fusion.sbatch`; the log must end with `Preflight passed` | Step 2 | CPU, a few minutes |
 | 3. Smoke test | `AGENT=agents/fusion RUN_NAME=fusion_smoke sbatch -t 01:30:00 slurm/baseline.sbatch --task-ids rich_2725 rich_4079`, then `python scripts/check_fusion_smoke.py results/fusion_smoke --tasks 2` | Step 2 | GPU, about 1 hour |
 | 4. Frozen evaluation | `AGENT=agents/fusion RUN_PREFIX=fusion_12b_calls50 sbatch --array=1-3 slurm/baseline.sbatch` | Smoke test passed | GPU, about 3–4 hours per seed |
 | 5. H2 evaluation | `cp -r agents/raw_state_sft/adapters agents/fusion_sft/`, then `AGENT=agents/fusion_sft RUN_PREFIX=fusion_sft_12b_calls50 sbatch --array=1-3 slurm/baseline.sbatch` | Exp 2's adapter | GPU, about 3–4 hours per seed |
