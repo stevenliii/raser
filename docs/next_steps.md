@@ -4,7 +4,7 @@ Where each experiment stands and what comes next. Update your section whenever y
 
 **Final report due:** Friday, December 4, 2026.
 
-Last updated: 2026-11-30.
+Last updated: 2026-12-01.
 
 ## Status
 
@@ -12,7 +12,7 @@ Last updated: 2026-11-30.
 |---|---|---|---|---|
 | 1 | Frozen Gemma, raw state | Ronald | `main` | **Done** with the 4-minute limit: 18.8%. 50-call run: seed 1 got 22.3% under the old 32k/15-minute limits and must be rerun; Dylan is holding seeds 2–3 (job 7418352) while Exp 2 runs |
 | 2 | Trained raw state (rejection-sampling SFT) | Dylan | `exp2-raw-state` | Current team focus. SWE-Gym tasks ready (236). Collection (7443774, 4 jobs), training (7420742) and evaluation (7420743) queued |
-| 3 | Ontological state | Ronald | `exp3-ontology-state` | Frozen version 2 built and tested offline, updated to the 65k-context, 30-minute limits. Smoke test, check and 3+3 seeds queued (jobs 7444955, 7445557, 7445560, 7445561) |
+| 3 | Ontological state | Ronald | `exp3-ontology-state` | Frozen version 2: smoke test passed 2026-12-01. Seeds running: ontology 7445560_[1-3], flat 7445561_[1-3]. Resume jobs start only if a seed ends unfinished (8-hour limit): ontology 7460554/7460556/7460558, flat 7460560/7460561/7460562; cancel any left pending once all seeds finish |
 | 4 | Learned fusion | (Exp 4 owner) | not started | Not started. See [Experiment 4](#experiment-4-learned-fusion) |
 | 5 | Combined | n/a | not started | Not started; follows Exp 4 |
 
