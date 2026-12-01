@@ -10,9 +10,9 @@ Last updated: 2026-11-30.
 
 | # | Experiment | Owner | Branch | Status |
 |---|---|---|---|---|
-| 1 | Frozen Gemma, raw state | Ronald | `main` | **Done** with the 4-minute limit: 18.8%. 50-call rerun `baseline_12b_calls50_seed{1,2,3}` queued by Dylan (job 7418352) |
-| 2 | Trained raw state (rejection-sampling SFT) | Dylan | `exp2-raw-state` | SWE-Gym tasks ready (236). Collection (7420538), training (7420742) and evaluation (7420743) queued |
-| 3 | Ontological state | Ronald | `exp3-ontology-state` | Frozen version 2 built and tested offline. Smoke test queued (job 7444955) |
+| 1 | Frozen Gemma, raw state | Ronald | `main` | **Done** with the 4-minute limit: 18.8%. 50-call run: seed 1 got 22.3% under the old 32k/15-minute limits and must be rerun; Dylan is holding seeds 2–3 (job 7418352) while Exp 2 runs |
+| 2 | Trained raw state (rejection-sampling SFT) | Dylan | `exp2-raw-state` | Current team focus. SWE-Gym tasks ready (236). Collection (7443774, 4 jobs), training (7420742) and evaluation (7420743) queued |
+| 3 | Ontological state | Ronald | `exp3-ontology-state` | Frozen version 2 built and tested offline, updated to the 65k-context, 30-minute limits. Smoke test, check and 3+3 seeds queued (jobs 7444955, 7445557, 7445560, 7445561) |
 | 4 | Learned fusion | (Exp 4 owner) | not started | Not started. See [Experiment 4](#experiment-4-learned-fusion) |
 | 5 | Combined | n/a | not started | Not started; follows Exp 4 |
 
@@ -20,7 +20,11 @@ Last updated: 2026-11-30.
 
 ## Experiment 1
 
-- Get Dylan's `baseline_12b_calls50` archives when they finish and add them to `reports/`. Every later comparison uses them.
+- **Baseline rerun needed (blocks every Exp 3 comparison).** The 50-call baseline has to be rerun under the 65,536-token, 30-minute limits, because the Exp 3 runs use them:
+  - **Seed 1:** rerun. The old run (22.3%, 32k context and 15 minutes) is kept on Dylan's PACE account as `results/baseline_ctx32k_15min_seed1` and isn't comparable.
+  - **Seeds 2–3:** Dylan's job 7418352, held while Exp 2 runs. Release with `scontrol release 7418352` on his account.
+  - **Who:** Dylan, on his account (agreed?). If his queue is full, Ronald can run all 3 seeds instead: `sbatch --array=1-3 slurm/baseline.sbatch` on `exp3-ontology-state`, which has the same limits and GPU list.
+  - **Then:** archive the 3 seeds to `reports/` and run the Exp 3 comparisons.
 
 ## Experiment 2
 
@@ -30,7 +34,9 @@ Last updated: 2026-11-30.
 
 ## Experiment 3
 
-1. **Smoke test** (job 7444955): `rich_2725` and `rich_4079`, the two tasks with the largest requests. Check `vllm.log` for context errors, `results/ontology_v2_smoke/part-001/ontology/*.jsonl` for the states (readable tags, code views, `request_tokens`), and that both tasks ran without harness errors.
+**Limits:** keep 65,536 tokens and 30 minutes (decided 2026-11-30). If time runs short, cut seeds, not limits: drop flat seeds 2–3 first, then ontology seed 3, so every run stays comparable.
+
+1. **Smoke test** (job 7444955, with the check 7445557 gating the 6 seeds automatically): `rich_2725` and `rich_4079`, the two tasks with the largest requests. Check `vllm.log` for context errors, `results/ontology_v2_smoke/part-001/ontology/*.jsonl` for the states (readable tags, code views, `request_tokens`), and that both tasks ran without harness errors.
 2. **If it passes, queue 3 seeds each:**
    - `AGENT=agents/ontology RUN_PREFIX=ontology_v2_12b_calls50 sbatch --array=1-3 slurm/baseline.sbatch`
    - `AGENT=agents/ontology_flat RUN_PREFIX=ontology_flat_v2_12b_calls50 sbatch --array=1-3 slurm/baseline.sbatch`

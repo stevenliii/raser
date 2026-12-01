@@ -3,14 +3,15 @@
 # Full run, one job per seed:   sbatch --array=1-3 slurm/baseline.sbatch
 # One-task test:                RUN_NAME=smoke sbatch -t 00:45:00 slurm/baseline.sbatch --limit 1
 # Speed test on 5 tasks:        RUN_NAME=spec_test sbatch -t 01:00:00 slurm/baseline.sbatch --limit 5 --speculative-ngram 4 --port 8011
-# Extra arguments go to run_eval.py. Change the GPU with sbatch --gres=gpu:<type>:1.
-# Use h100, h200, a100, l40s or a40. Not v100 or rtx_6000: the model needs bfloat16.
-# Not mi210 or r9700: they're AMD cards.
+# Extra arguments go to run_eval.py. The job takes the first free H100, H200, A100 (80 or 40 GB) or L40S
+# (HX00 covers H100 and H200); keep the same list for every experiment you compare. Each log starts with
+# the GPU name. Not v100 or rtx_6000 (no bfloat16), not mi210 or r9700 (AMD).
 #SBATCH --job-name=raser-baseline
 #SBATCH --partition=ice-gpu
-#SBATCH --gres=gpu:a100:1
-#SBATCH --cpus-per-task=16
-#SBATCH --mem=96G
+#SBATCH --gres=gpu:1
+#SBATCH --constraint=HX00|A100-80GB|A100-40GB|L40S
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=48G
 #SBATCH --time=08:00:00
 #SBATCH --output=results/slurm/%x-%j.out
 set -euo pipefail

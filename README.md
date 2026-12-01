@@ -146,7 +146,7 @@ RUN_NAME=spec_on sbatch -t 01:00:00 slurm/baseline.sbatch --limit 5 --speculativ
 
 The second job uses another port in case both land on the same node. Compare the generation throughput in each run's `vllm.log`, and `duration_seconds` and `tool_calls` in `task_results.jsonl`. Five tasks is a small sample, so look for a large difference.
 
-The job asks for one A100. To use another GPU, add `--gres=gpu:<type>:1`, such as `h100`, `h200`, `l40s` or `a40`. Don't use `v100`, which doesn't support the `bfloat16` format this model needs, and `rtx_6000` has the same limitation as far as we know. Don't use `mi210` or `r9700`, which are AMD cards. If a job waits for a long time, ask for less: a shorter time limit with `-t`, and fewer CPUs with `-c 8 --mem=64G` and `CONCURRENCY=1`. Resubmit a job to resume it.
+The job asks for 4 CPUs, 48 GB and the first free GPU among H100, H200 (PACE's `HX00` feature covers both), A100 80 GB, A100 40 GB and L40S. Accepting several types lets a job start sooner. Each job log starts with the GPU it got; use the same list for every experiment you compare, and change it on the `--constraint` line. Don't use `v100`, which doesn't support the `bfloat16` format this model needs, and `rtx_6000` has the same limitation as far as we know. Don't use `mi210` or `r9700`, which are AMD cards. Resubmit a job to resume it. The newest code and limits (65,536-token context, 30-minute safety limit) are on the `exp3-ontology-state` branch; see `docs/next_steps.md`.
 
 Always use `scripts/run_eval.py` rather than `swegemma eval`, because the CLI ignores `eval_config.yaml` and leaves out context compaction and caching.
 
