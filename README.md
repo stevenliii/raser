@@ -2,6 +2,8 @@
 
 Structured state representations for RL-trained, local software engineering agents, built on the [Gemma 4 Developer Agent Competition](https://www.kaggle.com/competitions/gemma-4-developer-agent).
 
+Where each experiment stands is in [`docs/next_steps.md`](docs/next_steps.md), and why things are the way they are is in [`docs/design_decisions.md`](docs/design_decisions.md). Keep both current as you work; [`AGENTS.md`](AGENTS.md) explains how, for people and coding agents.
+
 ## Where things run
 
 | Work | Where |
