@@ -22,6 +22,7 @@ import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -194,6 +195,25 @@ def speculative_config(args: argparse.Namespace) -> dict | None:
     return {'method': 'ngram', 'num_speculative_tokens': args.speculative_ngram, 'prompt_lookup_max': 4}
 
 
+def free_port(preferred: int) -> int:
+    """`preferred` if nothing on this node is listening there, otherwise a free port.
+
+    Two jobs on one node with the same port is a real risk: seed N always asked for 8000 + N.
+    vLLM binds with SO_REUSEPORT, so a second server of the same user silently shares the
+    port and requests from both jobs get spread across both servers (one job ending then
+    breaks the other's in-flight requests); another user's server makes ours fail to start.
+    A plain bind fails in both cases, so it detects them.
+    """
+    for port in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind(('127.0.0.1', port))
+            except OSError:
+                continue
+            return sock.getsockname()[1]
+    raise RuntimeError('No free port for vLLM')
+
+
 def build_models(args: argparse.Namespace, agent_dir: Path, model: str, log_path: Path):
     """Return (model registry, adapters, running vLLM server or None)."""
     adapters = discover_adapters(str(agent_dir))
@@ -215,9 +235,12 @@ def build_models(args: argparse.Namespace, agent_dir: Path, model: str, log_path
         sys.exit(f'vLLM tensor parallelism expects 1, 2 or 4 GPUs, found {gpus}')
     adapter_map = getattr(adapters, 'adapters', None) or {}
     ranks = [r for info in adapter_map.values() if (r := getattr(info, 'rank', None))]
+    port = free_port(args.port)
+    if port != args.port:
+        print(f'Port {args.port} is in use on this node; vLLM will use {port}', file=sys.stderr)
     config = VllmConfig(
         model=str(args.model_path),
-        port=args.port,
+        port=port,
         host='127.0.0.1',
         tool_call_parser='gemma4',
         reasoning_parser='gemma4',
