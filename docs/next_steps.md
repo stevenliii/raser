@@ -20,7 +20,11 @@ Last updated: 2026-11-30.
 
 ## Experiment 1
 
-- The 50-call baseline must be rerun under the 65,536-token, 30-minute limits (seed 1 again, plus seeds 2–3 that Dylan is holding). Every later comparison uses it; get the archives when they finish and add them to `reports/`.
+- **Baseline rerun needed (blocks every Exp 3 comparison).** The 50-call baseline has to be rerun under the 65,536-token, 30-minute limits, because the Exp 3 runs use them:
+  - **Seed 1:** rerun. The old run (22.3%, 32k context and 15 minutes) is kept on Dylan's PACE account as `results/baseline_ctx32k_15min_seed1` and isn't comparable.
+  - **Seeds 2–3:** Dylan's job 7418352, held while Exp 2 runs. Release with `scontrol release 7418352` on his account.
+  - **Who:** Dylan, on his account (agreed?). If his queue is full, Ronald can run all 3 seeds instead: `sbatch --array=1-3 slurm/baseline.sbatch` on `exp3-ontology-state`, which has the same limits and GPU list.
+  - **Then:** archive the 3 seeds to `reports/` and run the Exp 3 comparisons.
 
 ## Experiment 2
 
@@ -29,6 +33,8 @@ Last updated: 2026-11-30.
 - Share the collection run folders and the SWE-Gym task file with Ronald for trained Exp 3.
 
 ## Experiment 3
+
+**Limits:** keep 65,536 tokens and 30 minutes (decided 2026-11-30). If time runs short, cut seeds, not limits: drop flat seeds 2–3 first, then ontology seed 3, so every run stays comparable.
 
 1. **Smoke test** (job 7444955, with the check 7445557 gating the 6 seeds automatically): `rich_2725` and `rich_4079`, the two tasks with the largest requests. Check `vllm.log` for context errors, `results/ontology_v2_smoke/part-001/ontology/*.jsonl` for the states (readable tags, code views, `request_tokens`), and that both tasks ran without harness errors.
 2. **If it passes, queue 3 seeds each:**
