@@ -115,7 +115,7 @@ sbatch --array=1-3 slurm/baseline.sbatch
 
 Results go to `results/baseline_12b_calls50_seed<N>`. Each seed is a repeat of the same run. The model samples its answers, so the same agent solves different tasks on different runs, and three seeds show how much of a difference is chance.
 
-Runs end at 50 tool calls, with a 15-minute time limit only as a safety net. A tool call limit means the same thing on any GPU, while real time depends on the GPU and on how many tasks share it. At about 8 seconds per model call, a seed should take about 3–4 hours. Keep the GPU type, `CONCURRENCY` and limits the same across experiments you compare anyway.
+Runs end at 50 tool calls, with a 30-minute time limit only as a safety net, and vLLM serves a 65,536-token context (`--max-model-len`). The first seed used 15 minutes and 32,768 tokens, which ended about 30% of its runs early. A tool call limit means the same thing on any GPU, while real time depends on the GPU and on how many tasks share it. At about 8 seconds per model call, a seed should take about 3–4 hours. Keep the GPU type, `CONCURRENCY` and limits the same across experiments you compare anyway.
 
 To check on running jobs:
 

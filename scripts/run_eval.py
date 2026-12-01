@@ -125,6 +125,8 @@ def parse_args() -> argparse.Namespace:
     server.add_argument('--endpoint', help='Use a running OpenAI-compatible server')
     parser.add_argument('--gpus', type=int, help='GPUs for vLLM; defaults to all visible')
     parser.add_argument('--port', type=int, default=8000)
+    parser.add_argument('--max-model-len', type=int, default=65536,
+                        help='vLLM context length; the first 50-call baseline seed used 32768')
     parser.add_argument(
         '--speculative-ngram', type=int, metavar='N',
         help='Propose N tokens by matching text already in the prompt (vLLM n-gram speculative decoding)',
@@ -209,7 +211,7 @@ def build_models(args: argparse.Namespace, agent_dir: Path, model: str, log_path
         host='127.0.0.1',
         tool_call_parser='gemma4',
         reasoning_parser='gemma4',
-        max_model_len=32768,
+        max_model_len=args.max_model_len,
         dtype='bfloat16' if torch.cuda.is_bf16_supported() else 'auto',
         gpu_memory_utilization=0.90,
         enable_auto_tool_choice=True,
