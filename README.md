@@ -150,6 +150,10 @@ The job asks for 4 CPUs, 48 GB and the first free GPU among H100, H200 (PACE's `
 
 Always use `scripts/run_eval.py` rather than `swegemma eval`, because the CLI ignores `eval_config.yaml` and leaves out context compaction and caching.
 
+### Experiments 2–4
+
+Experiments 2–4 use the same evaluation job with another agent, for example `AGENT=agents/fusion RUN_PREFIX=fusion_12b_calls50 sbatch --array=1-3 slurm/baseline.sbatch`. Their preparation and training steps are in [`docs/next_steps.md`](docs/next_steps.md). Experiment 4 (learned fusion) needs a code index (`slurm/build_fusion_index.sbatch`) and a trained encoder (`slurm/train_fusion.sbatch warmstart`) first.
+
 ## 5. Results
 
 ```bash

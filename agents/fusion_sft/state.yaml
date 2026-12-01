@@ -1,0 +1,13 @@
+# Same as agents/fusion/state.yaml.
+# fusion: keep the raw transcript (with the baseline's compaction) and, before each model call,
+# add the top-k code entities the fusion encoder E_phi selects as a <repository_context> field
+# of the latest tool result.
+representation: fusion
+version: 1
+index_dir: fusion_index         # under the data dir; scripts/build_code_index.py
+embed_model: models/gemma-4-12b-it-qat-w4a16-ct  # its embed_tokens and tokenizer; must match the index
+top_k: 5                        # entities shown per model call
+block_chars: 7000               # about 2,000 tokens
+request_tokens: 24000           # the block shrinks so the request leaves room for 8,192 output tokens
+encoder: results/train_fusion/selector.pt   # latest trained encoder (warm start or GRPO)
+selection: greedy

@@ -13,7 +13,7 @@ Last updated: 2026-11-30.
 | 1 | Frozen Gemma, raw state | Ronald | `main` | **Done** with the 4-minute limit: 18.8%. 50-call rerun `baseline_12b_calls50_seed{1,2,3}` queued by Dylan (job 7418352) |
 | 2 | Trained raw state (rejection-sampling SFT) | Dylan | `exp2-raw-state` | SWE-Gym tasks ready (236). Collection (7420538), training (7420742) and evaluation (7420743) queued |
 | 3 | Ontological state | Ronald | `exp3-ontology-state` | Frozen version 2 built and tested offline. Smoke test queued (job 7444955) |
-| 4 | Learned fusion | (Exp 4 owner) | not started | Not started. See [Experiment 4](#experiment-4-learned-fusion) |
+| 4 | Learned fusion | Steven | `exp4-learned-fusion` | Built and tested offline (`tests/test_fusion_state.py`, 11 tests). Nothing submitted on PACE yet. See [Experiment 4](#experiment-4-learned-fusion) |
 | 5 | Combined | n/a | not started | Not started; follows Exp 4 |
 
 `exp3-ontology-state` is built on `exp2-raw-state`, which is built on `main`. Start new work from `exp3-ontology-state` until they're merged into `main`.
@@ -41,35 +41,50 @@ Last updated: 2026-11-30.
 
 ## Experiment 4: learned fusion
 
-**What it is:** a cross-attention encoder `E_φ` combines separate inputs (the issue, embeddings of the code being worked on, the dependency graph around it, the action history) into a few vectors `z_t` placed before Gemma's text input. The encoder and Gemma's LoRA train together. H2: it beats trained raw state (Exp 2).
+Branch `exp4-learned-fusion`, built on `exp3-ontology-state`. Reasons for each choice are in `docs/design_decisions.md` under "Experiments 4 and 5".
 
-**What it depends on:**
-- **Training data:** Exp 2's successful SWE-Gym runs. Never train on the 112 evaluation tasks.
-- **Code embeddings for the training tasks:** SWE-Gym tasks have no graphs or embeddings, so they must be built.
-- **Comparison point:** trained Exp 2.
-- **Not** on Exp 3. Exp 5 needs both.
+**What it is (as built).** The fusion encoder `E_φ` (`learned_fusion/encoder.py`, wrapping the milestone's `CrossAttentionFusion` and `ContextSelector`) cross-attends from the agent's state to the repository's code:
+- **Query side:** the issue in chunks, code the agent viewed or edited, its last 8 actions and the latest tool output. Each item is a mean-pooled Gemma token embedding with a learned type tag.
+- **Key side:** code entities from the task's own index (`scripts/build_code_index.py`): a cosine-retrieval pool plus entities in files the agent opened, their call-graph neighbours and entities named in the issue. Each has learned structural flags.
+- **What reaches Gemma:** `E_φ` scores every candidate, and the top 5 go into the request as a `<repository_context>` field of the latest tool result (`scripts/fusion_state.py`). So `z_t` reaches the policy as selected text, not as soft-prompt vectors.
+- **Everything else** matches the raw-state baseline, including compaction: system prompt, tools, budgets, sampling and GPU list.
 
-**What's already known:**
-- **Benchmark embeddings:** `data/embeddings/<repo>_<commit>.npz` on PACE (127 files), one 256-dimensional float32 vector per entity, keyed by dotted name such as `security.tutorial002_py310.User`. Which model made them isn't documented, so SWE-Gym can't get matching ones. Plan to compute your own embeddings for every task with one model (a small open code-embedding model, or Gemma's own hidden states).
-- **Graphs:** `data/graphs/<repo>_<commit>.json`, nodes with a dotted `name` and source `text`, edges of type `calls`. Each edge is stored in both directions, so direction isn't reliable. `scripts/ontology_state.py`'s `CodeGraph` already loads them and maps file paths to module names, including `src/` layouts.
-- **Harness tools** already use both (`get_code_neighbors`, `search_similar_code`, `get_code_subgraph`); see `data/HARNESS_README.md` on PACE.
-- **The milestone's Figure 3** showed a `CrossAttentionFusion` module, but that code isn't in the repo. Ask whoever wrote it.
+**Training** (`scripts/train_fusion.py`, CPU only, Gemma frozen):
+1. **Warm start:** supervised localization on SWE-Gym. The labels are the entities each reference patch changes. The states are the first call, plus states replayed from Exp 2's collection traces if they exist. 10% of tasks are held out; held-out recall@k is reported for the encoder and for plain cosine retrieval.
+2. **GRPO (optional, if time allows):** sample the encoder's selections in G = 4 runs per task, then apply GRPO's clipped surrogate to the selection log-probabilities, with group-relative advantages from the 0/1 resolution reward. LoRA isn't updated.
 
-**The biggest risk: getting vectors into Gemma.** The harness talks to vLLM through text chat with tool calls (LiteLLM), so a fusion agent can't be evaluated as a plugin. vLLM has a prompt-embeddings option, but whether vLLM 0.19 accepts them for Gemma 4, and how to combine them with chat templates and tool-call parsing, is untested.
+**Runbook on PACE** (all from `~/scratch/raser` on branch `exp4-learned-fusion`):
 
-**Suggested order:**
-1. **Test serving first** (one short GPU job): can vLLM 0.19 take prompt embeddings for Gemma 4 and return a normal completion? The answer decides the scope below.
-2. **Build the encoder and its inputs**, testable offline on the evaluation tasks' embeddings (testing, not training).
-3. **Compute embeddings** for SWE-Gym and the evaluation tasks with one model.
-4. **Train** on Exp 2's collected runs once they exist.
+| Step | Command | Needs | Time |
+|---|---|---|---|
+| 0. SWE-Gym data | Copy Dylan's `data/swegym`, `envs_swegym`, `tasks/swegym_valid.json` (and `results/collect_raw_seed*` once collected), or rebuild: `jid=$(sbatch --parsable slurm/prepare_swegym.sbatch); sbatch --dependency=afterok:$jid slurm/validate_swegym.sbatch` | | CPU, several hours if rebuilt |
+| 1. Index | `sbatch slurm/build_fusion_index.sbatch` | QAT weights, `data/snapshots`, step 0 | CPU, about 1 hour |
+| 2. Warm start | `sbatch slurm/train_fusion.sbatch warmstart` | Step 1 | CPU, under 1 hour |
+| 3. Smoke test | `AGENT=agents/fusion RUN_NAME=fusion_smoke sbatch -t 01:30:00 slurm/baseline.sbatch --task-ids rich_2725 rich_4079`, then `python scripts/check_fusion_smoke.py results/fusion_smoke --tasks 2` | Step 2 | GPU, about 1 hour |
+| 4. Frozen evaluation | `AGENT=agents/fusion RUN_PREFIX=fusion_12b_calls50 sbatch --array=1-3 slurm/baseline.sbatch` | Smoke test passed | GPU, about 3–4 hours per seed |
+| 5. H2 evaluation | `cp -r agents/raw_state_sft/adapters agents/fusion_sft/`, then `AGENT=agents/fusion_sft RUN_PREFIX=fusion_sft_12b_calls50 sbatch --array=1-3 slurm/baseline.sbatch` | Exp 2's adapter | GPU, about 3–4 hours per seed |
+| 6. GRPO, optional | `python scripts/train_fusion.py grpo-tasks --runs results/collect_raw_seed*`, `sbatch --array=1-4 slurm/collect_fusion.sbatch`, then `sbatch slurm/train_fusion.sbatch grpo`, then repeat steps 3–5 with new run names | Step 2 | GPU, 4 jobs of up to 8 hours |
 
-**Realistic scope by Friday:**
+**Comparisons:**
+- `fusion` vs `baseline_12b_calls50` (Exp 1): frozen variant, like Exp 3's frozen run.
+- `fusion_sft` vs `raw_sft_12b_calls50` (Exp 2): H2 proper. Both use the same adapter, so the fusion state is the only difference.
+- Offline: held-out localization recall@k on SWE-Gym, learned vs cosine (`results/train_fusion/warmstart_summary.json`). This is a result even if the GPU runs don't finish.
 
-| Version | Requires | Realistic? |
-|---|---|---|
-| Full: encoder + LoRA trained together, evaluated on the 112 tasks | Vectors through the harness, training data, about a day of GPU time | Very unlikely |
-| Offline: train the encoder with frozen Gemma on the SFT data, report held-out loss | Encoder, embeddings, Exp 2's collection | Possible if the collection lands soon |
-| Design and feasibility: architecture, the serving test result, a working encoder | Steps 1 and 2 | Yes |
+```bash
+python scripts/analyze_runs.py \
+  --condition exp1=results/baseline_12b_calls50_seed* --condition fusion=results/fusion_12b_calls50_seed* \
+  --condition exp2=results/raw_sft_12b_calls50_seed* --condition fusion_sft=results/fusion_sft_12b_calls50_seed* \
+  --compare fusion:exp1 --compare fusion_sft:exp2
+```
+
+**Known caveats for the paper:**
+- The encoder is trained with Gemma frozen, not jointly with LoRA as the proposal says.
+- `z_t` is a discrete selection of code shown as text.
+- The embeddings are mean token embeddings, not a trained code-embedding model.
+- The GRPO collection uses the frozen policy even when the evaluation uses Exp 2's adapter.
+- Each call's encoder inputs and selection are logged in `<run>/part-*/fusion/<task>.jsonl`.
+
+**For Exp 5:** reuse `FusionEncoder` with the query items taken from `OntologyState.select()` (one type per ontology field) instead of `Recorder.context_items()`.
 
 ## Experiment 5: combined
 

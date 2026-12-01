@@ -11,7 +11,7 @@ Last updated: 2026-11-29.
 | Exp. 1, frozen Gemma (reference point) | 3 seeds × 112 tasks, 50-call budget | Done with the 4-minute budget (below). The 50-call rerun, `baseline_12b_calls50_seed{1,2,3}`, was submitted as PACE job 7418352 on 2026-11-29 |
 | Exp. 2, raw-state SFT + GRPO | Training pipeline, then 3 seeds × 112 tasks | Started on branch `exp2-raw-state`. Stage A (SWE-Gym training tasks) is queued on PACE; see [Exp. 2](#exp-2-raw-state-fine-tuning-in-progress-branch-exp2-raw-state) |
 | H1, ontological > raw | Exp. 3 vs Exp. 2, paired per task | Trained Exp. 3 not started. The inference-only variant (`agents/ontology/`, frozen Gemma, compared with Exp. 1) is queued as jobs 7420536 and 7420537, after the baseline |
-| H2, fusion > raw | Exp. 4 vs Exp. 2, paired per task | Not started |
+| H2, fusion > raw | Exp. 4 vs Exp. 2, paired per task | Built on branch `exp4-learned-fusion` and tested offline; see [Exp. 4](#exp-4-learned-fusion-built-branch-exp4-learned-fusion). Not yet run on PACE |
 | H3, combined > both | Exp. 5 vs Exp. 3 and Exp. 4, paired per task | Not started |
 
 Each comparison should report resolution rate, tool calls per issue and localization recall@k, plus the paired statistics described in [Analysis](#analysis-method).
@@ -310,6 +310,28 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
 - **Download** of the bf16 weights: job 7420741 (CPU).
 - **Training:** job 7420742, after collection (7420538) and the download succeed.
 - **Evaluation:** job 7420743, at most 2 seeds at once, after training succeeds.
+
+## Exp. 4: learned fusion (built, branch `exp4-learned-fusion`)
+
+**Method:**
+- **Encoder:** a cross-attention fusion encoder `E_φ` (`learned_fusion/`, about 3M parameters).
+  - **Queries:** the agent's state at each model call: issue chunks, code it viewed or edited, its last 8 actions, and the latest tool output. Each is a mean-pooled Gemma 4 token embedding plus a learned type embedding.
+  - **Keys and values:** candidate code entities from the task's repository (module headers, functions, classes, methods; parsed with `ast`, linked by calls and class membership). Each carries learned flags: in a file the agent opened, a graph neighbour of viewed code, named in the issue, or shown before.
+  - **Scoring:** `ContextSelector` scores each candidate from its value vector and the mean attended context.
+- **What Gemma receives:** the top 5 entities go into the latest tool result as a `<repository_context>` block of at most about 2,000 tokens. The raw transcript, compaction, prompt, tools, budgets and sampling are those of the raw-state agent.
+- **Why selection instead of soft prompts:** vLLM 0.19 accepts prompt embeddings only for a whole prompt on its completions endpoint, without prefix caching, while the agent uses chat completions with tool calls.
+
+**Training (Gemma frozen):**
+1. **Warm start:** a multi-positive softmax loss over the candidate pool. The positives are the entities each SWE-Gym reference patch changes, at the first call and at states replayed from Exp. 2's collection runs.
+2. **Optional GRPO:** G = 4 runs per task with Gumbel-sampled top-k selections. The advantage is the group-normalized 0/1 resolution reward, and the policy is the Plackett-Luce probability of each call's ordered selection. The loss is a clipped surrogate (ε = 0.2) with a small L2 pull toward the warm start.
+
+The 112 evaluation tasks are never used for training; the scripts refuse them.
+
+**Conditions:** `fusion` (frozen Gemma) vs Exp. 1, and `fusion_sft` (Exp. 2's adapter) vs Exp. 2 for H2. Each is 3 seeds × 112 tasks with the Exp. 1 settings.
+
+**Offline result to report:** held-out localization recall@k on SWE-Gym, learned scores vs cosine retrieval, from `results/train_fusion/warmstart_summary.json`.
+
+**Results:** to fill in.
 
 ## PACE job plan (2026-11-30)
 

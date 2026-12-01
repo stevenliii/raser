@@ -232,3 +232,6 @@ submission*.zip
 
 # Exp. 2 SWE-Gym package environments
 envs_swegym/
+
+# Exp. 4 adapter copy (from agents/raw_state_sft)
+agents/fusion_sft/adapters/
