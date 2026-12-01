@@ -154,30 +154,36 @@ Localization is measured at the file level against the non-test files the refere
 
 This is an inference-only test of H1: the same frozen model, system prompt, tools, budgets, sampling and hardware as the 50-call Exp. 1. Only the state the model sees changes. It is compared with the 50-call Exp. 1, not Exp. 2, and does not test H2 or H3.
 
-**How the state is built** (`agents/ontology/`, `scripts/ontology_state.py`):
+**How the state is built** (`agents/ontology/`, `scripts/ontology_state.py`, version 2 since 2026-11-30):
 - **Recording:** an ADK plugin records every tool call and its result during the task.
 - **What the model receives:** before each model call, the raw transcript is replaced by:
   1. the original task prompt
   2. one `<agent_state>` block, appended to the prompt's user turn
   3. the last 6 raw turns, starting at a model turn so every tool call keeps its result
-- **The `<agent_state>` fields:**
+- **The `<agent_state>` fields:** the model sees each field under a descriptive tag, because the paper's names mean nothing to a frozen model, and the block opens with one line saying what each section holds. The flat ablation has neither.
 
-| Field | Contents |
-|---|---|
-| `f_task` | Issue title, identifiers (backticked names, CamelCase, snake_case) and `.py` paths it mentions |
-| `f_semantic` | Files read, with how often and which line ranges; files that appeared in search output but weren't opened |
-| `f_structural` | From the task's code graph: entities named in the issue, and for the 3 most recently touched modules, the top-level entities they define and their call links to other non-test modules (top 8) |
-| `f_dynamic` | Files changed (successful edits), failed edits with the last error, new files (which end up in the patch), the last test or script run with its status and last 12 lines of output, and whether a patch was submitted |
-| `f_history` | Tool calls used out of 50, the last 30 actions as `tool target -> ok/ERROR`, and actions repeated 3 or more times |
+| Field | Tag the model sees | Contents |
+|---|---|---|
+| `f_task` | `<task>` | Issue title, identifiers (backticked names, CamelCase, snake_case) and `.py` paths it mentions |
+| `f_semantic` | `<code_viewed>` | The code the agent has viewed (`read_file` and `cat`/`sed` output), newest first, with its own edits applied, and flagged when an edit elsewhere may have shifted line numbers; its last 3 searches with their output; files that appeared in search output but weren't opened |
+| `f_structural` | `<related_code>` | From the task's code graph: entities named in the issue, and for the 3 most recently touched modules, the top-level entities they define and their call links to other non-test modules (top 8) |
+| `f_dynamic` | `<changes_and_tests>` | Files changed, each successful edit as a diff hunk (newest first), the first lines of new files (which end up in the patch), failed edits with the last error, the last test run (pytest, unittest, tox or a `test*.py` script) with the last 20 lines of output, the last other command, and whether a patch was submitted |
+| `f_history` | `<actions_so_far>` | Tool calls used out of 50, actions repeated 3 or more times, and every action as `tool target -> ok/ERROR` (oldest dropped first) |
 
-- **Size limit:** the state is capped at 9,000 characters.
-- **Logging:** every state sent to the model is written to `<run>/part-*/ontology/<task>.jsonl` for figures and checking.
+- **Size limit:** each field has its own share of a 10,000-token budget (about 3.5 characters per token): `f_task` 6%, `f_structural` 10%, `f_dynamic` 24%, `f_history` 12%, and `f_semantic` the rest. Newest items win within a field, and the tool-call count, edit summary, last test run and submission status are always shown. When the 6 raw turns are large, the budget shrinks so the whole request stays under 24,000 tokens, leaving room for 8,192 output tokens.
+- **Flat ablation** (`agents/ontology_flat/`): exactly the same items, chosen the same way, as plain text in the order they happened, without the five fields. Comparing it with `agents/ontology/` separates better structure from different information, as the proposal's grader suggested.
+- **No compaction:** `run_eval.py` turns off context compaction for both state agents, because the plugin replaces the transcript and compaction would only add summarizing model calls. The raw-state agents keep it. The report should mention this difference.
+- **Logging:** every state sent to the model is written to `<run>/part-*/ontology/<task>.jsonl`, with the state version, format and token estimates. `run.json` records the agent's `state.yaml`.
 - **A graph caveat:** the benchmark's graphs store each `calls` edge in both directions, so the structural field reports call links without a direction.
 - **Why the system prompt is unchanged:** so the comparison isolates the state representation. The state block explains itself in one line.
 
-**Local check (2026-11-30):** replaying baseline runs of `rich_3278` (5 tool calls) and `rich_3521` (19 tool calls) through the plugin gave a state of about 1.4k and 2.8k characters. The request shrank from 11 and 39 turns to 7. The turns alternate user and model, and each request ends on a user turn.
+**Version 1 vs 2.** Version 1 kept only file names and line ranges in `f_semantic` and the number of edits per file in `f_dynamic`, so code read more than 3 tool calls earlier was gone; on the 112 seed-1 runs its state averaged about 1,600 characters, while the agent averaged 13 file reads per task. It also cut the whole state at 9,000 characters, and missed `f_structural` for `requests` and `httpx`, whose `src/` layout didn't match the graph's module names. Version 2 fixes all of these. **Jobs 7420536 and 7420537 were submitted with version 1,** so their results must be reported as version 1, or rerun with version 2. A run's version is in its `run.json` (`state.version`, missing in version 1).
 
-**Jobs (2026-11-30):** `ontology_12b_calls50_seed{1,2,3}`, with the same budgets, GPU and settings as the baseline.
+**Local checks:**
+- 2026-11-30, version 1: replaying baseline runs of `rich_3278` (5 tool calls) and `rich_3521` (19 tool calls) through the plugin gave a state of about 1.4k and 2.8k characters. The request shrank from 11 and 39 turns to 7. The turns alternate user and model, and each request ends on a user turn.
+- 2026-11-30, version 2 (`tests/test_ontology_state.py`): over all 2,741 model calls of the 112 seed-1 runs, the state was a median of 6,214 tokens (maximum 10,000), and the estimated request a median of 14,260 (maximum 23,977, under 24,000). The state shrank to fit on 23 calls. Both formats contain identical items. For all 129 tasks, the initial state contains no added line from the reference patch or test patch. Token counts are estimates; Gemma's tokenizer wasn't used.
+
+**Jobs (2026-11-30):** `ontology_12b_calls50_seed{1,2,3}`, with the same budgets, GPU and settings as the baseline, using **version 1** of the state.
 - **Seed 1** (job 7420536) starts after the baseline (job 7418352) has ended. It doubles as the smoke test.
 - **Seeds 2 and 3** (job 7420537) run one at a time, only if seed 1 succeeds.
 

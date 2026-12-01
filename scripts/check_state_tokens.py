@@ -1,0 +1,97 @@
+#!/usr/bin/env python
+"""Check the ontology state's token estimate against Gemma's real tokenizer.
+
+The state's budgets assume about 3.5 characters per token (ontology_state.CHARS_PER_TOKEN).
+This replays baseline runs through the state, counts real tokens, and reports the actual
+ratio and the largest request, so a wrong estimate shows up before the GPU runs, not as
+context-length errors during them. CPU only; run it with slurm/check_state_tokens.sbatch.
+
+  check_state_tokens.py results/baseline_12b_seed1
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+
+import ontology_state as o  # noqa: E402
+
+
+def replay(path: Path):
+    """Yield (tool, args, result, text the turn adds to the request) for each tool call."""
+    for step in json.loads(path.read_text(encoding='utf-8')).get('steps', []):
+        if step.get('source') != 'agent' or not step.get('tool_calls'):
+            continue
+        raw = (step.get('observation') or {}).get('content')
+        try:
+            result = json.loads(raw) if isinstance(raw, str) else raw
+        except ValueError:
+            result = {'status': 'ok', 'output': raw}
+        thought = step.get('message') or ''
+        for call in step['tool_calls']:
+            args = call.get('arguments') or {}
+            yield call['function_name'], args, result or {'status': 'ok'}, thought + json.dumps(args) + str(raw or '')
+            thought = ''
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument('run', type=Path, help='A finished run folder with part-*/traces')
+    parser.add_argument('--model', type=Path, default=ROOT / 'models/gemma-4-12b-it-qat-w4a16-ct')
+    parser.add_argument('--data-dir', type=Path, default=ROOT / 'data')
+    parser.add_argument('--keep-turns', type=int, default=6)
+    args = parser.parse_args()
+
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(str(args.model))
+    count = lambda text: len(tokenizer.encode(text, add_special_tokens=False))  # noqa: E731
+    with open(args.data_dir / 'tasks.jsonl', encoding='utf-8') as f:
+        tasks = {t['instance_id']: t for t in map(json.loads, f)}
+
+    ratios: dict[str, list[float]] = {'state': [], 'prompt': [], 'turns': []}
+    requests, over, calls = [], [], 0
+    for path in sorted(args.run.glob('part-*/traces/trace_*.json')):
+        task_id = path.stem.removeprefix('trace_')
+        task = tasks[task_id]
+        steps = json.loads(path.read_text(encoding='utf-8'))['steps']
+        prompt = ''.join(s.get('message') or '' for s in steps if s['source'] in ('system', 'user'))
+        prompt_tokens = count(prompt)
+        ratios['prompt'].append(len(prompt) / max(1, prompt_tokens))
+        graph = o.CodeGraph(next(iter(sorted((args.data_dir / 'graphs').glob(f'*_{task["base_commit"]}.json'))), None))
+        state = o.OntologyState(task['problem_statement'], graph, 50)
+        turns: list[str] = []
+        for tool, tool_args, result, turn in replay(path):
+            state.record(tool, tool_args, result)
+            turns.append(turn)
+            recent = ''.join(turns[-(args.keep_turns // 2):])
+            # The same budget the plugin computes from its character estimate.
+            budget = o.state_budget(o.DEFAULT_STATE_TOKENS, o.DEFAULT_REQUEST_TOKENS, len(prompt) + len(recent))
+            text = state.render('structured', budget)
+            state_tokens, recent_tokens = count(text), count(recent)
+            ratios['state'].append(len(text) / max(1, state_tokens))
+            if recent:
+                ratios['turns'].append(len(recent) / max(1, recent_tokens))
+            total = prompt_tokens + o.TOOLS_TOKENS + state_tokens + recent_tokens
+            requests.append(total)
+            if total > o.DEFAULT_REQUEST_TOKENS:
+                over.append((task_id, len(turns), total))
+            calls += 1
+
+    print(f'{calls} model calls from {args.run}; estimate assumes {o.CHARS_PER_TOKEN} characters per token')
+    for name, values in ratios.items():
+        print(f'  {name:<7} characters per token: median {statistics.median(values):.2f}, min {min(values):.2f}')
+    print(f'  request tokens: median {statistics.median(requests):.0f}, max {max(requests)} '
+          f'(limit {o.DEFAULT_REQUEST_TOKENS}, context 32768 minus 8192 output)')
+    print(f'  calls over the limit: {len(over)}')
+    for task_id, call, total in sorted(over, key=lambda x: -x[2])[:10]:
+        print(f'    {task_id} call {call}: {total} tokens')
+
+
+if __name__ == '__main__':
+    main()

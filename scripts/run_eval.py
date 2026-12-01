@@ -72,6 +72,8 @@ VLLM_EXTRA_ARGS = {
 
 
 CURRENT_TASK: contextvars.ContextVar[str] = contextvars.ContextVar('current_task')
+# state.yaml representations that replace the raw transcript, and the format each renders.
+STATE_FORMATS = {'ontology': 'structured', 'ontology_flat': 'flat'}
 
 
 class TaskEvaluator(Evaluator):
@@ -102,6 +104,14 @@ def use_task_envs(env_dir: Path) -> None:
         container_setup._extract_tar_into_site_packages(docker, container_id, archive)
 
     container_setup._ensure_container_site_packages = install
+
+
+def events_compaction(representation: str) -> EventsCompactionConfig | None:
+    """The starter notebook's compaction, for the raw transcript only. A state plugin replaces
+    the transcript, so compaction would only add summarizing model calls whose output it drops."""
+    if representation != 'raw':
+        return None
+    return EventsCompactionConfig(compaction_interval=15, overlap_size=2, token_threshold=14336, event_retention_size=5)
 
 
 def parse_args() -> argparse.Namespace:
@@ -265,6 +275,11 @@ def main() -> None:
         sys.exit(f'Agent declares adapters {sorted(wanted - found)} that are missing from {agent_dir}/adapters')
 
     budgets = yaml.safe_load((agent_dir / 'eval_config.yaml').read_text(encoding='utf-8'))['evaluation']
+    state_path = agent_dir / 'state.yaml'
+    state = yaml.safe_load(state_path.read_text(encoding='utf-8')) if state_path.exists() else {}
+    representation = state.get('representation', 'raw')
+    if representation not in STATE_FORMATS and representation != 'raw':
+        sys.exit(f'Unknown state representation in {state_path}: {representation}')
     part_dir = run_dir / f'part-{attempts + 1:03d}'
     commit = subprocess.run(
         ['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True, check=False
@@ -288,6 +303,7 @@ def main() -> None:
                 'task_envs': str(args.task_envs) if args.task_envs else None,
                 'budgets': budgets,
                 'speculative_config': speculative_config(args),
+                'state': state or {'representation': 'raw'},
                 'tasks': task_ids,
                 'host': platform.node(),
                 'versions': {p: version(p) for p in ('swegemma', 'adk-submission', 'google-adk')},
@@ -317,12 +333,7 @@ def main() -> None:
         generation_constraints=generation_constraints,
         adapter_manifest=adapters,
         context_cache_config=ContextCacheConfig(min_tokens=2048, ttl_seconds=1800, cache_intervals=10),
-        events_compaction_config=EventsCompactionConfig(
-            compaction_interval=15,
-            overlap_size=2,
-            token_threshold=14336,
-            event_retention_size=5,
-        ),
+        events_compaction_config=events_compaction(representation),
         graph_dir=str(args.data_dir / 'graphs'),
         embeddings_dir=str(args.data_dir / 'embeddings'),
         wheels_dir=args.data_dir / 'wheels',
@@ -333,9 +344,8 @@ def main() -> None:
     )
     if args.task_envs:
         use_task_envs(args.task_envs.resolve())
-    state_path = agent_dir / 'state.yaml'
-    state = yaml.safe_load(state_path.read_text(encoding='utf-8')) if state_path.exists() else {}
-    if state.get('representation', 'raw') == 'ontology' and args.mode == 'agent':
+    if representation != 'raw' and args.mode == 'agent':
+        from ontology_state import DEFAULT_REQUEST_TOKENS, DEFAULT_STATE_TOKENS
         from ontology_state import install as install_ontology_state
 
         install_ontology_state(
@@ -344,9 +354,10 @@ def main() -> None:
             current_task=CURRENT_TASK,
             max_tool_calls=int(budgets['max_tool_calls']),
             keep_turns=int(state.get('recent_turns', 6)),
+            fmt=STATE_FORMATS[representation],
+            max_tokens=int(state.get('state_tokens', DEFAULT_STATE_TOKENS)),
+            max_request_tokens=int(state.get('request_tokens', DEFAULT_REQUEST_TOKENS)),
         )
-    elif state.get('representation', 'raw') != 'raw':
-        sys.exit(f'Unknown state representation in {state_path}: {state["representation"]}')
     evaluator_class = ReferencePatchEvaluator if args.mode == 'reference' else TaskEvaluator
     try:
         result = asyncio.run(evaluator_class(config).run())

@@ -1,6 +1,12 @@
 # State representation, read by scripts/run_eval.py. Everything else matches agents/gemma_baseline.
 # ontology: before each model call, the raw transcript is replaced by the task prompt, an
-# <agent_state> block (f_task, f_semantic, f_structural, f_dynamic, f_history) and the last
+# <agent_state> block (f_task, f_semantic, f_structural, f_dynamic, f_history, tagged for the
+# model as task, code_viewed, related_code, changes_and_tests, actions_so_far) and the last
 # few raw turns. See scripts/ontology_state.py.
+# Version 2 (2026-11-30): f_semantic keeps the code viewed, with edits applied; f_dynamic shows
+# each edit as a diff hunk; each field has its own budget. Version 1 runs had no version key.
 representation: ontology
+version: 2
 recent_turns: 6
+state_tokens: 10000    # about 3.5 characters per token
+request_tokens: 24000  # the state shrinks so the request leaves room for 8,192 output tokens
