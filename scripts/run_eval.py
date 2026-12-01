@@ -357,6 +357,7 @@ def main() -> None:
             fmt=STATE_FORMATS[representation],
             max_tokens=int(state.get('state_tokens', DEFAULT_STATE_TOKENS)),
             max_request_tokens=int(state.get('request_tokens', DEFAULT_REQUEST_TOKENS)),
+            tokenizer_path=args.model_path,
         )
     evaluator_class = ReferencePatchEvaluator if args.mode == 'reference' else TaskEvaluator
     try:

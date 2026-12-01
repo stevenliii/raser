@@ -53,6 +53,7 @@ DEFAULT_STATE_TOKENS = 10000
 DEFAULT_REQUEST_TOKENS = 24000
 TOOLS_TOKENS = 2000  # the nine tool declarations, about 5,600 characters
 MIN_STATE_TOKENS = 1500
+FLOOR_STATE_TOKENS = 300  # the state can shrink this far before another raw turn is dropped
 CHARS_PER_TOKEN = 3.5  # conservative for code; the model's tokenizer isn't loaded here
 # Each field's share of the budget. f_semantic gets whatever the others don't use.
 SHARES = {'f_task': 0.06, 'f_structural': 0.10, 'f_dynamic': 0.24, 'f_history': 0.12}
@@ -474,6 +475,60 @@ def content_chars(contents: list) -> int:
     return total
 
 
+def content_text(contents: list) -> str:
+    """The text the model reads from a list of contents, for counting its tokens."""
+    pieces = []
+    for content in contents:
+        for part in content.parts or []:
+            pieces.append(part.text or '')
+            if part.function_call:
+                pieces.append(f'{part.function_call.name}{json.dumps(part.function_call.args or {}, default=str)}')
+            if part.function_response:
+                pieces.append(json.dumps(part.function_response.response or {}, default=str))
+    return '\n'.join(pieces)
+
+
+def fit_request(state: 'OntologyState', fmt: str, count, fixed_tokens: int, chunks: list[str],
+                max_request: int) -> tuple[str, int, int, int]:
+    """Render the state so the whole request fits, counting with `count`.
+
+    `chunks` are the recent raw turns, oldest first, each a model turn with its tool results.
+    The oldest are dropped while they'd leave the state less than MIN_STATE_TOKENS, then the
+    state shrinks until the counted total fits, down to FLOOR_STATE_TOKENS; if it still doesn't
+    fit, another raw turn is dropped. The latest turn is always kept. Character estimates
+    alone aren't enough: terminal output with escape codes or box drawing can take a token
+    for every 1-2 characters. Returns (state text, chunks kept, state budget, request tokens).
+    """
+    sizes = [count(chunk) for chunk in chunks]
+    for keep in range(len(chunks), 0 if chunks else -1, -1):
+        raw = sum(sizes[len(sizes) - keep:]) if keep else 0
+        room = max_request - fixed_tokens - raw
+        if room < MIN_STATE_TOKENS and keep > 1:
+            continue
+        budget = max(FLOOR_STATE_TOKENS, min(state.max_tokens, room))
+        text = state.render(fmt, budget)
+        total = fixed_tokens + raw + count(text)
+        for _ in range(8):
+            if total <= max_request or budget <= FLOOR_STATE_TOKENS:
+                break
+            budget = max(FLOOR_STATE_TOKENS, int(budget * room / max(1, total - fixed_tokens - raw) * 0.95))
+            text = state.render(fmt, budget)
+            total = fixed_tokens + raw + count(text)
+        if total <= max_request or keep <= 1:
+            return text, keep, budget, total
+    return text, keep, budget, total
+
+
+def chunk_turns(contents: list) -> list[list]:
+    """Split recent turns into chunks that each start at a model turn."""
+    chunks: list[list] = []
+    for content in contents:
+        if content.role == 'model' or not chunks:
+            chunks.append([])
+        chunks[-1].append(content)
+    return chunks
+
+
 def state_budget(max_state: int, max_request: int, other_chars: int) -> int:
     """The state's token budget once everything else in the request is counted."""
     room = max_request - TOOLS_TOKENS - estimate_tokens('x' * other_chars)
@@ -495,8 +550,12 @@ class OntologyStatePlugin(BasePlugin):
 
     def __init__(self, *, task_id: str, problem: str, graph: CodeGraph, max_tool_calls: int,
                  keep_turns: int, log_path: Path | None, fmt: str = 'structured',
-                 max_tokens: int = DEFAULT_STATE_TOKENS, max_request_tokens: int = DEFAULT_REQUEST_TOKENS) -> None:
+                 max_tokens: int = DEFAULT_STATE_TOKENS, max_request_tokens: int = DEFAULT_REQUEST_TOKENS,
+                 count_tokens=None) -> None:
         super().__init__(name='ontology_state')
+        # Gemma's tokenizer when run_eval.py has the weights, otherwise the character estimate.
+        self.count = count_tokens or estimate_tokens
+        self.counter = 'gemma' if count_tokens else 'estimate'
         if fmt not in FORMATS:
             raise ValueError(f'Unknown state format {fmt!r}; use one of {FORMATS}')
         self.task_id = task_id
@@ -526,11 +585,12 @@ class OntologyStatePlugin(BasePlugin):
         contents = list(llm_request.contents)
         if self.prompt is None and contents:
             self.prompt = contents[0]
-        tail = recent_turns(contents[1:], self.keep_turns)
         system = llm_request.config.system_instruction if llm_request.config else None
-        other = content_chars([self.prompt, *tail]) + len(str(system or ''))
-        budget = state_budget(self.state.max_tokens, self.max_request_tokens, other)
-        state = self.state.render(self.fmt, budget)
+        chunks = chunk_turns(recent_turns(contents[1:], self.keep_turns))
+        fixed = TOOLS_TOKENS + self.count(str(system or '')) + self.count(content_text([self.prompt]))
+        state, keep, budget, request_tokens = fit_request(
+            self.state, self.fmt, self.count, fixed, [content_text(c) for c in chunks], self.max_request_tokens)
+        tail = [content for chunk in chunks[len(chunks) - keep:] for content in chunk]
         # The state joins the prompt's user turn, so turns still alternate user/model.
         first = types.Content(role='user', parts=[*(self.prompt.parts or []), types.Part(text=state)])
         llm_request.contents = [first, *tail]
@@ -540,17 +600,27 @@ class OntologyStatePlugin(BasePlugin):
             with open(self.log_path, 'a', encoding='utf-8') as f:
                 f.write(json.dumps({'call': self.calls, 'version': STATE_VERSION, 'format': self.fmt,
                                     'raw_contents': len(contents), 'sent_contents': len(llm_request.contents),
-                                    'state_budget': budget, 'request_tokens_est': TOOLS_TOKENS + estimate_tokens('x' * (other + len(state))),
-                                    'state_tokens_est': estimate_tokens(state), 'state': state}) + '\n')
+                                    'raw_chunks_kept': keep, 'raw_chunks': len(chunks), 'state_budget': budget,
+                                    'request_tokens': request_tokens, 'token_counter': self.counter,
+                                    'state': state}) + '\n')
         return None
 
 
 def install(*, data_dir: Path, part_dir: Path, current_task, max_tool_calls: int, keep_turns: int,
             fmt: str = 'structured', max_tokens: int = DEFAULT_STATE_TOKENS,
-            max_request_tokens: int = DEFAULT_REQUEST_TOKENS) -> None:
+            max_request_tokens: int = DEFAULT_REQUEST_TOKENS, tokenizer_path: Path | None = None) -> None:
     """Give every task's ADK App its own OntologyStatePlugin."""
     from google.adk.apps.app import App
     from swegemma.harness import agent_runner
+
+    count_tokens = None
+    if tokenizer_path and (Path(tokenizer_path) / 'tokenizer.json').exists():
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(str(tokenizer_path))
+
+        def count_tokens(text: str) -> int:
+            return len(tokenizer.encode(text, add_special_tokens=False))
 
     tasks = {}
     with open(data_dir / 'tasks.jsonl', encoding='utf-8') as f:
@@ -572,6 +642,7 @@ def install(*, data_dir: Path, part_dir: Path, current_task, max_tool_calls: int
             fmt=fmt,
             max_tokens=max_tokens,
             max_request_tokens=max_request_tokens,
+            count_tokens=count_tokens,
         )
         # First, because a plugin that returns a value stops later plugins' callbacks
         # (the harness's ToolErrorPlugin does this for tool errors). Ours always returns None.

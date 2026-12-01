@@ -249,3 +249,19 @@ def test_run_eval_wiring(monkeypatch, tmp_path):
         run_eval.CURRENT_TASK.reset(token)
     plugin = app.plugins[0]
     assert isinstance(plugin, o.OntologyStatePlugin) and plugin.fmt == 'flat'
+
+
+def test_fit_request_with_dense_tokens():
+    """Content that takes a token for every 1-2 characters (escape codes, box drawing) must
+    still fit: older raw turns are dropped and the state shrinks, keeping the latest turn."""
+    state = o.OntologyState('`render` draws the wrong border.', o.CodeGraph(None), 50)
+    for i in range(30):
+        state.record('read_file', {'filepath': f'rich/m{i}.py'}, {'status': 'ok', 'content': '\u2500\x1b[1m' * 3000})
+    dense = lambda text: int(len(text) / 1.3) + 1  # noqa: E731
+    chunks = ['\x1b[31m' * 4000, '\u2502' * 9000, 'latest ' * 2000]
+    text, keep, budget, total = o.fit_request(state, 'structured', dense, 4000, chunks, o.DEFAULT_REQUEST_TOKENS)
+    assert total <= o.DEFAULT_REQUEST_TOKENS, total
+    assert 1 <= keep < len(chunks) and text.startswith('<agent_state>')
+    # With room to spare, nothing is dropped and the state keeps its full budget.
+    text, keep, budget, total = o.fit_request(state, 'structured', o.estimate_tokens, 4000, ['short'], o.DEFAULT_REQUEST_TOKENS)
+    assert keep == 1 and budget == state.max_tokens and total <= o.DEFAULT_REQUEST_TOKENS

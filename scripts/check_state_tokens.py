@@ -1,10 +1,10 @@
 #!/usr/bin/env python
 """Check the ontology state's token estimate against Gemma's real tokenizer.
 
-The state's budgets assume about 3.5 characters per token (ontology_state.CHARS_PER_TOKEN).
-This replays baseline runs through the state, counts real tokens, and reports the actual
-ratio and the largest request, so a wrong estimate shows up before the GPU runs, not as
-context-length errors during them. CPU only; run it with slurm/check_state_tokens.sbatch.
+The plugin fits each request with Gemma's tokenizer (ontology_state.fit_request). This
+replays baseline runs through the same fitting with the real tokenizer and reports the
+characters per token, the largest request and any call still over the limit, so problems
+show up before the GPU runs, not as context-length errors during them. CPU only; run it with slurm/check_state_tokens.sbatch.
 
   check_state_tokens.py results/baseline_12b_seed1
 """
@@ -55,7 +55,7 @@ def main() -> None:
         tasks = {t['instance_id']: t for t in map(json.loads, f)}
 
     ratios: dict[str, list[float]] = {'state': [], 'prompt': [], 'turns': []}
-    requests, over, calls = [], [], 0
+    requests, over, calls, dropped = [], [], 0, 0
     for path in sorted(args.run.glob('part-*/traces/trace_*.json')):
         task_id = path.stem.removeprefix('trace_')
         task = tasks[task_id]
@@ -66,18 +66,19 @@ def main() -> None:
         graph = o.CodeGraph(next(iter(sorted((args.data_dir / 'graphs').glob(f'*_{task["base_commit"]}.json'))), None))
         state = o.OntologyState(task['problem_statement'], graph, 50)
         turns: list[str] = []
+        fixed = prompt_tokens + o.TOOLS_TOKENS
         for tool, tool_args, result, turn in replay(path):
             state.record(tool, tool_args, result)
             turns.append(turn)
-            recent = ''.join(turns[-(args.keep_turns // 2):])
-            # The same budget the plugin computes from its character estimate.
-            budget = o.state_budget(o.DEFAULT_STATE_TOKENS, o.DEFAULT_REQUEST_TOKENS, len(prompt) + len(recent))
-            text = state.render('structured', budget)
-            state_tokens, recent_tokens = count(text), count(recent)
+            chunks = turns[-(args.keep_turns // 2):]
+            # Exactly what the plugin does, with the real tokenizer as its counter.
+            text, keep, _, total = o.fit_request(state, 'structured', count, fixed, chunks, o.DEFAULT_REQUEST_TOKENS)
+            state_tokens = count(text)
             ratios['state'].append(len(text) / max(1, state_tokens))
+            recent = ''.join(chunks)
             if recent:
-                ratios['turns'].append(len(recent) / max(1, recent_tokens))
-            total = prompt_tokens + o.TOOLS_TOKENS + state_tokens + recent_tokens
+                ratios['turns'].append(len(recent) / max(1, count(recent)))
+            dropped += keep < len(chunks)
             requests.append(total)
             if total > o.DEFAULT_REQUEST_TOKENS:
                 over.append((task_id, len(turns), total))
@@ -88,7 +89,8 @@ def main() -> None:
         print(f'  {name:<7} characters per token: median {statistics.median(values):.2f}, min {min(values):.2f}')
     print(f'  request tokens: median {statistics.median(requests):.0f}, max {max(requests)} '
           f'(limit {o.DEFAULT_REQUEST_TOKENS}, context 32768 minus 8192 output)')
-    print(f'  calls over the limit: {len(over)}')
+    print(f'  calls that dropped older raw turns to fit: {dropped}')
+    print(f'  calls over the limit: {len(over)}')  # only possible when the latest turn alone is too large
     for task_id, call, total in sorted(over, key=lambda x: -x[2])[:10]:
         print(f'    {task_id} call {call}: {total} tokens')
 
