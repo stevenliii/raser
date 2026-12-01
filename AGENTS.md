@@ -11,6 +11,6 @@ Other ground rules:
 
 - Never train on the 112 evaluation tasks in `tasks/valid_tasks.json`.
 - Run evaluations through `scripts/run_eval.py` or the Slurm jobs, never `swegemma eval`.
-- Keep the GPU list, concurrency, budgets and sampling the same across conditions you compare. Evaluation and collection jobs use `--constraint=HX00|A100-80GB|A100-40GB|L40S` (see `slurm/baseline.sbatch`); LoRA training needs H100/H200.
+- Keep the GPU list, concurrency, budgets and sampling the same across conditions you compare. Evaluation and collection jobs use `--constraint=HX00|A100-80GB|A100-40GB|L40S` on partitions `ice-gpu,coc-gpu` (see `slurm/baseline.sbatch`); LoRA training needs H100/H200, which only `ice-gpu` has.
 - Don't download the full dataset or model weights to a laptop; they live on PACE.
 - Don't run heavy work on PACE login nodes; use `sbatch`.

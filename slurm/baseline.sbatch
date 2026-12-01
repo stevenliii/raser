@@ -9,7 +9,7 @@
 # Each log starts with the GPU name. Not v100 or rtx_6000: the model needs bfloat16.
 # Not mi210 or r9700: they're AMD cards.
 #SBATCH --job-name=raser-baseline
-#SBATCH --partition=ice-gpu
+#SBATCH --partition=ice-gpu,coc-gpu  # starts in whichever has a GPU first; coc-gpu allows our coc-ice QOS
 #SBATCH --gres=gpu:1
 #SBATCH --constraint=HX00|A100-80GB|A100-40GB|L40S
 #SBATCH --cpus-per-task=4

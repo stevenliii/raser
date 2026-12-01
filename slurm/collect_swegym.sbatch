@@ -7,7 +7,7 @@
 # Then: python scripts/build_sft_data.py results/collect_raw_seed* --out data/sft/raw_state.jsonl
 # Collection isn't a compared run, so it takes any H100, H200, A100 (80 or 40 GB) or L40S.
 #SBATCH --job-name=raser-collect
-#SBATCH --partition=ice-gpu
+#SBATCH --partition=ice-gpu,coc-gpu  # starts in whichever has a GPU first; coc-gpu allows our coc-ice QOS
 #SBATCH --gres=gpu:1
 #SBATCH --constraint=HX00|A100-80GB|A100-40GB|L40S
 #SBATCH --cpus-per-task=4
