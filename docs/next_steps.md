@@ -43,7 +43,9 @@ Last updated: 2026-12-01.
    
    If a bug is found mid-run, cancel, **delete the run folders** and resubmit; resuming would mix versions.
 3. **Analyze** against `baseline_12b_calls50` with `scripts/analyze_runs.py`: ontology vs raw (H1, frozen), flat vs raw (information), ontology vs flat (representation). Archive runs to `reports/`.
-4. **Optional, trained Exp 3:** when Exp 2's collection and training work, re-render its successful runs in the ontology format (`OntologyState.record` replays them, as `tests/test_ontology_state.py` does), train a LoRA with the same `train_sft.py` settings, evaluate 3 seeds with the ontology agent plus adapter.
+4. **Analysis caveat (L40S):** on the L40S, 8–17% of runs hit the 30-minute limit. Report each condition's time-limit hits and GPUs, and also compare only on tasks where neither run timed out.
+5. **Optional, after the full set: fast-GPU check.** Rerun 1 seed each of ontology, flat and the raw baseline with `sbatch --constraint="HX00|A100-80GB|A100-40GB" ...` (no L40S), under new run names (for example `ontology_v2_fastgpu_seed1`), and check the ranking holds.
+6. **Optional, trained Exp 3:** when Exp 2's collection and training work, re-render its successful runs in the ontology format (`OntologyState.record` replays them, as `tests/test_ontology_state.py` does), train a LoRA with the same `train_sft.py` settings, evaluate 3 seeds with the ontology agent plus adapter.
 
 ## Experiment 4: learned fusion
 
