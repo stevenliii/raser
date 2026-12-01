@@ -23,7 +23,8 @@ Last updated: 2026-12-01.
 - **Baseline rerun needed (blocks every Exp 3 comparison).** The 50-call baseline has to be rerun under the 65,536-token, 30-minute limits, because the Exp 3 runs use them:
   - **Seed 1:** rerun. The old run (22.3%, 32k context and 15 minutes) is kept on Dylan's PACE account as `results/baseline_ctx32k_15min_seed1` and isn't comparable.
   - **Seeds 2–3:** Dylan's job 7418352, held while Exp 2 runs. Release with `scontrol release 7418352` on his account.
-  - **Who:** Dylan, on his account (agreed?). If his queue is full, Ronald can run all 3 seeds instead: `sbatch --array=1-3 slurm/baseline.sbatch` on `exp3-ontology-state`, which has the same limits and GPU list.
+  - **Who:** a groupmate other than Dylan is running it (2026-12-01). Run it from `exp3-ontology-state` with `sbatch --array=1-3 slurm/baseline.sbatch`, so the code, limits (50 calls, 30 minutes, 65,536 tokens), GPU list (`HX00|A100-80GB|A100-40GB|L40S`) and partitions (`ice-gpu,coc-gpu`) match the Exp 3 runs exactly. Each seed takes about 8 hours on an L40S, so add a resume job per seed: `sbatch --dependency=afternotok:<seed job> --array=<seed> slurm/baseline.sbatch`.
+  - **Share:** the 3 run folders as archives (`tar -czf ... -C results baseline_12b_calls50_seed<N>`), so the Exp 3 comparisons can run.
   - **Then:** archive the 3 seeds to `reports/` and run the Exp 3 comparisons.
 
 ## Experiment 2
