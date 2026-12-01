@@ -7,7 +7,7 @@
 # (HX00 covers H100 and H200); keep the same list for every experiment you compare. Each log starts with
 # the GPU name. Not v100 or rtx_6000 (no bfloat16), not mi210 or r9700 (AMD).
 #SBATCH --job-name=raser-baseline
-#SBATCH --partition=ice-gpu
+#SBATCH --partition=ice-gpu,coc-gpu  # starts in whichever has a GPU first; coc-gpu allows our coc-ice QOS
 #SBATCH --gres=gpu:1
 #SBATCH --constraint=HX00|A100-80GB|A100-40GB|L40S
 #SBATCH --cpus-per-task=4
