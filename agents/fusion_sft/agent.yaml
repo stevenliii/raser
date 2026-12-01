@@ -1,0 +1,18 @@
+# Exp. 4 (H2): Exp. 2's LoRA adapter plus the learned fusion state (state.yaml). Compared with
+# Exp. 2 (agents/raw_state_sft), so the fusion state is the only difference.
+# Copy the adapter first: cp -r agents/raw_state_sft/adapters agents/fusion_sft/
+name: fusion_sft
+model: gemma-4-12b-it-qat-w4a16-ct
+adapter: raw_sft
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+  - get_code_neighbors
+  - search_similar_code
+  - get_code_subgraph
+generate_content_config: !include configs/sampling.yaml

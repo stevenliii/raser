@@ -1,0 +1,16 @@
+# Exp. 5, frozen Gemma: the combined state (ontology fields plus the fusion encoder's selection).
+# Compared with agents/ontology (Exp. 3) and agents/fusion (Exp. 4) for an inference-only H3.
+name: combined
+model: gemma-4-12b-it-qat-w4a16-ct
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+  - get_code_neighbors
+  - search_similar_code
+  - get_code_subgraph
+generate_content_config: !include configs/sampling.yaml

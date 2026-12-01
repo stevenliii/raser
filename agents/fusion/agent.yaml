@@ -1,0 +1,16 @@
+# Exp. 4, frozen variant: frozen Gemma 4 with the raw transcript plus the learned fusion state
+# (state.yaml). Compared with Exp. 1. Everything else matches agents/gemma_baseline.
+name: fusion
+model: gemma-4-12b-it-qat-w4a16-ct
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+  - get_code_neighbors
+  - search_similar_code
+  - get_code_subgraph
+generate_content_config: !include configs/sampling.yaml
