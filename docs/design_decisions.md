@@ -89,3 +89,4 @@ Each row: date, decision, reason, and what it affects. Name who decided if it is
 | Date | Decision | Reason | Affects |
 |---|---|---|---|
 | 2026-11-30 | Keep this file and `docs/next_steps.md` current; `AGENTS.md` (read by coding agents, and by Claude Code through `CLAUDE.md`) asks every collaborator to | Four people and several agents working in parallel on different branches | All contributors |
+| 2026-12-02 | Merge `exp3-ontology-state` (with `exp2-raw-state`) into `main` | Frozen Exp 3 is done; one branch with the current code, limits and results is simpler for Exp 4, Exp 5 and the baseline rerun | `main` now has the 65k-context, 30-minute limits; new work starts from `main` |
