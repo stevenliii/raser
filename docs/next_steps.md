@@ -4,7 +4,7 @@ Where each experiment stands and what comes next. Update your section whenever y
 
 **Final report due:** Friday, December 4, 2026.
 
-Last updated: 2026-11-30.
+Last updated: 2026-12-02.
 
 ## Status
 
@@ -12,7 +12,7 @@ Last updated: 2026-11-30.
 |---|---|---|---|---|
 | 1 | Frozen Gemma, raw state | Ronald | `main` | **Done** with the 4-minute limit: 18.8%. 50-call run: seed 1 got 22.3% under the old 32k/15-minute limits and must be rerun; Dylan is holding seeds 2–3 (job 7418352) while Exp 2 runs |
 | 2 | Trained raw state (rejection-sampling SFT) | Dylan | `exp2-raw-state` | Current team focus. SWE-Gym tasks ready (236). Collection (7443774, 4 jobs), training (7420742) and evaluation (7420743) queued |
-| 3 | Ontological state | Ronald | `exp3-ontology-state` | Frozen version 2 built and tested offline, updated to the 65k-context, 30-minute limits. Smoke test, check and 3+3 seeds queued (jobs 7444955, 7445557, 7445560, 7445561) |
+| 3 | Ontological state | Ronald | `exp3-ontology-state` | **Frozen version 2 done** (all 6 seeds, 2026-12-02). Ontology 29.8% vs flat 29.8% (paired +0.0, CI −3.9 to +4.2). Results in `reports/paper.md`, archives in `reports/exp3_frozen/`. Waiting on the 50-call raw baseline for H1 |
 | 4 | Learned fusion | (Exp 4 owner) | not started | Not started. See [Experiment 4](#experiment-4-learned-fusion) |
 | 5 | Combined | n/a | not started | Not started; follows Exp 4 |
 
@@ -23,7 +23,8 @@ Last updated: 2026-11-30.
 - **Baseline rerun needed (blocks every Exp 3 comparison).** The 50-call baseline has to be rerun under the 65,536-token, 30-minute limits, because the Exp 3 runs use them:
   - **Seed 1:** rerun. The old run (22.3%, 32k context and 15 minutes) is kept on Dylan's PACE account as `results/baseline_ctx32k_15min_seed1` and isn't comparable.
   - **Seeds 2–3:** Dylan's job 7418352, held while Exp 2 runs. Release with `scontrol release 7418352` on his account.
-  - **Who:** Dylan, on his account (agreed?). If his queue is full, Ronald can run all 3 seeds instead: `sbatch --array=1-3 slurm/baseline.sbatch` on `exp3-ontology-state`, which has the same limits and GPU list.
+  - **Who:** a groupmate other than Dylan is running it (2026-12-01). Run it from `exp3-ontology-state` with `sbatch --array=1-3 slurm/baseline.sbatch`, so the code, limits (50 calls, 30 minutes, 65,536 tokens), GPU list (`HX00|A100-80GB|A100-40GB|L40S`) and partitions (`ice-gpu,coc-gpu`) match the Exp 3 runs exactly. Each seed takes about 8 hours on an L40S, so add a resume job per seed: `sbatch --dependency=afternotok:<seed job> --array=<seed> slurm/baseline.sbatch`.
+  - **Share:** the 3 run folders as archives (`tar -czf ... -C results baseline_12b_calls50_seed<N>`), so the Exp 3 comparisons can run.
   - **Then:** archive the 3 seeds to `reports/` and run the Exp 3 comparisons.
 
 ## Experiment 2
@@ -43,7 +44,9 @@ Last updated: 2026-11-30.
    
    If a bug is found mid-run, cancel, **delete the run folders** and resubmit; resuming would mix versions.
 3. **Analyze** against `baseline_12b_calls50` with `scripts/analyze_runs.py`: ontology vs raw (H1, frozen), flat vs raw (information), ontology vs flat (representation). Archive runs to `reports/`.
-4. **Optional, trained Exp 3:** when Exp 2's collection and training work, re-render its successful runs in the ontology format (`OntologyState.record` replays them, as `tests/test_ontology_state.py` does), train a LoRA with the same `train_sft.py` settings, evaluate 3 seeds with the ontology agent plus adapter.
+4. **Analysis caveat (L40S):** on the L40S, 8–17% of runs hit the 30-minute limit. Report each condition's time-limit hits and GPUs, and also compare only on tasks where neither run timed out.
+5. **Optional, after the full set: fast-GPU check.** Rerun 1 seed each of ontology, flat and the raw baseline with `sbatch --constraint="HX00|A100-80GB|A100-40GB" ...` (no L40S), under new run names (for example `ontology_v2_fastgpu_seed1`), and check the ranking holds.
+6. **Optional, trained Exp 3:** when Exp 2's collection and training work, re-render its successful runs in the ontology format (`OntologyState.record` replays them, as `tests/test_ontology_state.py` does), train a LoRA with the same `train_sft.py` settings, evaluate 3 seeds with the ontology agent plus adapter.
 
 ## Experiment 4: learned fusion
 

@@ -16,8 +16,8 @@ Only download the full dataset and model weights on PACE.
 ## Before you start
 
 - Accept the [competition rules](https://www.kaggle.com/competitions/gemma-4-developer-agent/rules) with your own Kaggle account.
-- Create a Kaggle API token and save it as `~/.kaggle/kaggle.json`, with permissions set to `600`.
-- Install [uv](https://docs.astral.sh/uv/) and the Kaggle CLI (`uv tool install kaggle`) on your laptop.
+- Create a Kaggle API token under Settings and save it with permissions set to `600`. New tokens go in `~/.kaggle/access_token`; older ones are `~/.kaggle/kaggle.json`. Either works.
+- Install [uv](https://docs.astral.sh/uv/) and the Kaggle CLI (`uv tool install kaggle --with six`) on your laptop.
 
 ## 1. Build the sandbox image on your laptop
 
@@ -46,7 +46,7 @@ BASHRC
 source ~/.bashrc
 
 curl -LsSf https://astral.sh/uv/install.sh | sh
-uv tool install kaggle
+uv tool install kaggle --with six
 
 cd ~/scratch
 git clone https://github.com/stevenliii/raser.git
@@ -57,14 +57,14 @@ mkdir -p data results/slurm ~/.kaggle
 **On your laptop,** copy your Kaggle token and the sandbox image, replacing `<username>`:
 
 ```bash
-scp ~/.kaggle/kaggle.json <username>@login-ice.pace.gatech.edu:~/.kaggle/
+scp ~/.kaggle/access_token <username>@login-ice.pace.gatech.edu:~/.kaggle/   # or kaggle.json
 scp data/sandbox_image.tar <username>@login-ice.pace.gatech.edu:~/scratch/raser/data/
 ```
 
 **On PACE,** install the harness and vLLM, then download the data and weights:
 
 ```bash
-chmod 600 ~/.kaggle/kaggle.json
+chmod 600 ~/.kaggle/*
 scripts/setup_env.sh --gpu
 source .venv/bin/activate
 sbatch slurm/download_data.sbatch
@@ -117,7 +117,7 @@ sbatch --array=1-3 slurm/baseline.sbatch
 
 Results go to `results/baseline_12b_calls50_seed<N>`. Each seed is a repeat of the same run. The model samples its answers, so the same agent solves different tasks on different runs, and three seeds show how much of a difference is chance.
 
-Runs end at 50 tool calls, with a 15-minute time limit only as a safety net. A tool call limit means the same thing on any GPU, while real time depends on the GPU and on how many tasks share it. At about 8 seconds per model call, a seed should take about 3–4 hours. Keep the GPU type, `CONCURRENCY` and limits the same across experiments you compare anyway.
+Runs end at 50 tool calls, with a 30-minute time limit only as a safety net, and vLLM serves a 65,536-token context (`--max-model-len`). The first seed used 15 minutes and 32,768 tokens, which ended about 30% of its runs early. A tool call limit means the same thing on any GPU, while real time depends on the GPU and on how many tasks share it. At about 8 seconds per model call, a seed should take about 3–4 hours. Keep the GPU type, `CONCURRENCY` and limits the same across experiments you compare anyway.
 
 To check on running jobs:
 
@@ -146,7 +146,7 @@ RUN_NAME=spec_on sbatch -t 01:00:00 slurm/baseline.sbatch --limit 5 --speculativ
 
 The second job uses another port in case both land on the same node. Compare the generation throughput in each run's `vllm.log`, and `duration_seconds` and `tool_calls` in `task_results.jsonl`. Five tasks is a small sample, so look for a large difference.
 
-The job asks for 4 CPUs, 48 GB and the first free GPU among H100, H200 (PACE's `HX00` feature covers both), A100 80 GB, A100 40 GB and L40S. Accepting several types lets a job start sooner. Each job log starts with the GPU it got; use the same list for every experiment you compare, and change it on the `--constraint` line. Don't use `v100`, which doesn't support the `bfloat16` format this model needs, and `rtx_6000` has the same limitation as far as we know. Don't use `mi210` or `r9700`, which are AMD cards. Resubmit a job to resume it. The newest code and limits (65,536-token context, 30-minute safety limit) are on the `exp3-ontology-state` branch; see `docs/next_steps.md`.
+The job asks for 4 CPUs, 48 GB and the first free GPU among H100, H200 (PACE's `HX00` feature covers both), A100 80 GB, A100 40 GB and L40S. LoRA training (`slurm/train_sft.sbatch`) needs more memory and stays on H100/H200. Accepting several types lets a job start sooner when our scheduling priority is low. Runs end at 50 tool calls, so the GPU changes speed rather than results, and each job log starts with the GPU it got. Use the same list for every experiment you compare. To change it, edit the `--constraint` line in the job script. Don't use `v100`, which doesn't support the `bfloat16` format this model needs, and `rtx_6000` has the same limitation as far as we know. Don't use `mi210` or `r9700`, which are AMD cards. If a job waits for a long time, ask for less: a shorter time limit with `-t`, or `-c 2 --mem=32G` with `CONCURRENCY=1`. Resubmit a job to resume it.
 
 Always use `scripts/run_eval.py` rather than `swegemma eval`, because the CLI ignores `eval_config.yaml` and leaves out context compaction and caching.
 
@@ -214,7 +214,7 @@ The 95% bootstrap interval across tasks is 12.5% to 25.6%. By repo, `fastapi` sc
 | Symptom | Fix |
 |---|---|
 | `Disk quota exceeded` during an install | Check that `UV_CACHE_DIR` points to scratch, then delete `~/.cache/uv` |
-| `kaggle: command not found` | Run `source ~/.bashrc`, or install it with `uv tool install kaggle` |
+| `kaggle: command not found` | Run `source ~/.bashrc`, or install it with `uv tool install kaggle --with six` |
 | Job can't find `data/sandbox_image.tar` | Build it on your laptop and copy it to PACE |
 | A job waits with `DependencyNeverSatisfied` | The job before it failed. Check its log, then `scancel` the waiting job |
 | Correct patches fail with `--sandbox subprocess` | That sandbox skips test dependency installation, so use it only to debug the harness |

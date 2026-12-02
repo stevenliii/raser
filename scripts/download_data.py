@@ -54,18 +54,32 @@ def fetch(name: str) -> None:
         check=True,
         capture_output=True,
     )
+    # Kaggle CLI 2.x keeps the file's folder under -p, so move it up to where 1.x put it.
+    nested = target.parent / name
+    if not target.exists() and nested.exists():
+        nested.replace(target)
+
+
+def remove_empty_dirs() -> None:
+    """Remove the folders Kaggle CLI 2.x left empty after fetch() moved its files up."""
+    for path in sorted(DATA.rglob('*'), key=lambda p: len(p.parts), reverse=True):
+        if path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
 
 
 def curl_auth_config() -> str:
     """Return curl config with Kaggle credentials, passed on stdin to keep them out of `ps`."""
     token = os.environ.get('KAGGLE_API_TOKEN')
+    token_file = Path.home() / '.kaggle/access_token'
+    if not token and token_file.exists():
+        token = token_file.read_text(encoding='utf-8').strip()
     if token:
         return f'header = "Authorization: Bearer {token}"\n'
     for path in (Path.home() / '.kaggle/kaggle.json', Path.home() / '.config/kaggle/kaggle.json'):
         if path.exists():
             creds = json.loads(path.read_text(encoding='utf-8'))
             return f'user = "{creds["username"]}:{creds["key"]}"\n'
-    raise SystemExit('No Kaggle credentials: set KAGGLE_API_TOKEN or add kaggle.json')
+    raise SystemExit('No Kaggle credentials: set KAGGLE_API_TOKEN, or add ~/.kaggle/access_token or kaggle.json')
 
 
 def download_all() -> None:
@@ -115,6 +129,7 @@ def main() -> None:
         wanted += [n for n in names if n.startswith(('graphs/', 'embeddings/')) and commit in n]
     with ThreadPoolExecutor(8) as pool:
         list(pool.map(fetch, wanted))
+    remove_empty_dirs()
     print(f'Downloaded {len(shared)} shared and {len(wanted)} task files to {DATA}')
 
 

@@ -20,7 +20,9 @@ import contextvars
 import json
 import os
 import platform
+import re
 import shutil
+import socket
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -71,6 +73,8 @@ VLLM_EXTRA_ARGS = {
 
 
 CURRENT_TASK: contextvars.ContextVar[str] = contextvars.ContextVar('current_task')
+# state.yaml representations that replace the raw transcript, and the format each renders.
+STATE_FORMATS = {'ontology': 'structured', 'ontology_flat': 'flat'}
 
 
 class TaskEvaluator(Evaluator):
@@ -103,6 +107,14 @@ def use_task_envs(env_dir: Path) -> None:
     container_setup._ensure_container_site_packages = install
 
 
+def events_compaction(representation: str) -> EventsCompactionConfig | None:
+    """The starter notebook's compaction, for the raw transcript only. A state plugin replaces
+    the transcript, so compaction would only add summarizing model calls whose output it drops."""
+    if representation != 'raw':
+        return None
+    return EventsCompactionConfig(compaction_interval=15, overlap_size=2, token_threshold=14336, event_retention_size=5)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument('--run-name', required=True)
@@ -124,6 +136,8 @@ def parse_args() -> argparse.Namespace:
     server.add_argument('--endpoint', help='Use a running OpenAI-compatible server')
     parser.add_argument('--gpus', type=int, help='GPUs for vLLM; defaults to all visible')
     parser.add_argument('--port', type=int, default=8000)
+    parser.add_argument('--max-model-len', type=int, default=65536,
+                        help='vLLM context length; the first 50-call baseline seed used 32768')
     parser.add_argument(
         '--speculative-ngram', type=int, metavar='N',
         help='Propose N tokens by matching text already in the prompt (vLLM n-gram speculative decoding)',
@@ -181,6 +195,25 @@ def speculative_config(args: argparse.Namespace) -> dict | None:
     return {'method': 'ngram', 'num_speculative_tokens': args.speculative_ngram, 'prompt_lookup_max': 4}
 
 
+def free_port(preferred: int) -> int:
+    """`preferred` if nothing on this node is listening there, otherwise a free port.
+
+    Two jobs on one node with the same port is a real risk: seed N always asked for 8000 + N.
+    vLLM binds with SO_REUSEPORT, so a second server of the same user silently shares the
+    port and requests from both jobs get spread across both servers (one job ending then
+    breaks the other's in-flight requests); another user's server makes ours fail to start.
+    A plain bind fails in both cases, so it detects them.
+    """
+    for port in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind(('127.0.0.1', port))
+            except OSError:
+                continue
+            return sock.getsockname()[1]
+    raise RuntimeError('No free port for vLLM')
+
+
 def build_models(args: argparse.Namespace, agent_dir: Path, model: str, log_path: Path):
     """Return (model registry, adapters, running vLLM server or None)."""
     adapters = discover_adapters(str(agent_dir))
@@ -202,13 +235,16 @@ def build_models(args: argparse.Namespace, agent_dir: Path, model: str, log_path
         sys.exit(f'vLLM tensor parallelism expects 1, 2 or 4 GPUs, found {gpus}')
     adapter_map = getattr(adapters, 'adapters', None) or {}
     ranks = [r for info in adapter_map.values() if (r := getattr(info, 'rank', None))]
+    port = free_port(args.port)
+    if port != args.port:
+        print(f'Port {args.port} is in use on this node; vLLM will use {port}', file=sys.stderr)
     config = VllmConfig(
         model=str(args.model_path),
-        port=args.port,
+        port=port,
         host='127.0.0.1',
         tool_call_parser='gemma4',
         reasoning_parser='gemma4',
-        max_model_len=32768,
+        max_model_len=args.max_model_len,
         dtype='bfloat16' if torch.cuda.is_bf16_supported() else 'auto',
         gpu_memory_utilization=0.90,
         enable_auto_tool_choice=True,
@@ -256,8 +292,25 @@ def main() -> None:
     if len(declared) != 1 or not declared <= ALLOWED_MODELS:
         sys.exit(f'Agent must declare exactly one allowed model, found {sorted(declared)}')
     model = next(iter(declared))
+    # An agent that names an adapter must have it, or the run would quietly use the base model.
+    wanted = {m for path in agent_dir.rglob('*.yaml')
+              for m in re.findall(r'^\s*adapter:\s*([A-Za-z0-9][A-Za-z0-9._-]*)', path.read_text(encoding='utf-8'), re.M)}
+    found = set((getattr(discover_adapters(str(agent_dir)), 'adapters', None) or {}).keys())
+    if args.mode == 'agent' and wanted - found:
+        sys.exit(f'Agent declares adapters {sorted(wanted - found)} that are missing from {agent_dir}/adapters')
 
     budgets = yaml.safe_load((agent_dir / 'eval_config.yaml').read_text(encoding='utf-8'))['evaluation']
+    state_path = agent_dir / 'state.yaml'
+    state = yaml.safe_load(state_path.read_text(encoding='utf-8')) if state_path.exists() else {}
+    representation = state.get('representation', 'raw')
+    if representation not in STATE_FORMATS and representation != 'raw':
+        sys.exit(f'Unknown state representation in {state_path}: {representation}')
+    if representation != 'raw' and 'request_tokens' not in state:
+        # The request limit follows vLLM's context, so the state agents get the same room as
+        # raw-state agents: the context less the output tokens and a 512-token margin.
+        sampling_path = agent_dir / 'configs' / 'sampling.yaml'
+        sampling = yaml.safe_load(sampling_path.read_text(encoding='utf-8')) if sampling_path.exists() else {}
+        state['request_tokens'] = args.max_model_len - int(sampling.get('max_output_tokens', 8192)) - 512
     part_dir = run_dir / f'part-{attempts + 1:03d}'
     commit = subprocess.run(
         ['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True, check=False
@@ -281,6 +334,7 @@ def main() -> None:
                 'task_envs': str(args.task_envs) if args.task_envs else None,
                 'budgets': budgets,
                 'speculative_config': speculative_config(args),
+                'state': state or {'representation': 'raw'},
                 'tasks': task_ids,
                 'host': platform.node(),
                 'versions': {p: version(p) for p in ('swegemma', 'adk-submission', 'google-adk')},
@@ -310,12 +364,7 @@ def main() -> None:
         generation_constraints=generation_constraints,
         adapter_manifest=adapters,
         context_cache_config=ContextCacheConfig(min_tokens=2048, ttl_seconds=1800, cache_intervals=10),
-        events_compaction_config=EventsCompactionConfig(
-            compaction_interval=15,
-            overlap_size=2,
-            token_threshold=14336,
-            event_retention_size=5,
-        ),
+        events_compaction_config=events_compaction(representation),
         graph_dir=str(args.data_dir / 'graphs'),
         embeddings_dir=str(args.data_dir / 'embeddings'),
         wheels_dir=args.data_dir / 'wheels',
@@ -326,6 +375,21 @@ def main() -> None:
     )
     if args.task_envs:
         use_task_envs(args.task_envs.resolve())
+    if representation != 'raw' and args.mode == 'agent':
+        from ontology_state import DEFAULT_STATE_TOKENS
+        from ontology_state import install as install_ontology_state
+
+        install_ontology_state(
+            data_dir=args.data_dir,
+            part_dir=part_dir,
+            current_task=CURRENT_TASK,
+            max_tool_calls=int(budgets['max_tool_calls']),
+            keep_turns=int(state.get('recent_turns', 6)),
+            fmt=STATE_FORMATS[representation],
+            max_tokens=int(state.get('state_tokens', DEFAULT_STATE_TOKENS)),
+            max_request_tokens=int(state['request_tokens']),
+            tokenizer_path=args.model_path,
+        )
     evaluator_class = ReferencePatchEvaluator if args.mode == 'reference' else TaskEvaluator
     try:
         result = asyncio.run(evaluator_class(config).run())

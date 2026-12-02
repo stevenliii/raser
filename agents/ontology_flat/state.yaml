@@ -1,0 +1,7 @@
+# Ablation for H1: the same items as agents/ontology, selected the same way, but rendered as
+# plain text in the order they happened, without the five labeled fields. Comparing the two
+# separates better structure from different information. See scripts/ontology_state.py.
+representation: ontology_flat
+version: 2
+recent_turns: 6
+state_tokens: 10000
