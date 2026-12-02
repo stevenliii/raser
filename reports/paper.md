@@ -2,17 +2,17 @@
 
 Data collected so far for *Learning Structured State Representations for Local Reinforcement Learning-Based Software Engineering Agents*, and the data still needed to test H1–H3. Numbers come from the archives in `reports/baseline_12b/` and from `scripts/analyze_runs.py`. Update this file as each experiment finishes.
 
-Last updated: 2026-11-29.
+Last updated: 2026-12-02.
 
 ## Status by hypothesis
 
 | Item | Needs | Status |
 |---|---|---|
-| Exp. 1, frozen Gemma (reference point) | 3 seeds × 112 tasks, 50-call budget | Done with the 4-minute budget (below). 50-call seed 1 finished at 22.3%, but under the old 32k-context and 15-minute limits, so it must be rerun. Seeds 2–3 (job 7418352) are on hold while Exp. 2 runs |
+| Exp. 1, frozen Gemma (reference point) | 3 seeds × 112 tasks, 50-call budget | **Done.** 4-minute budget: 18.8%. 50 calls, 30 minutes, 65k context (the limits every later condition uses): **25.9%**, 3 seeds (2026-12-02). See [Exp. 1, 50-call budget](#exp-1-50-call-budget-done-2026-12-02) |
 | Exp. 2, raw-state SFT + GRPO | Training pipeline, then 3 seeds × 112 tasks | Current focus (2026-11-30). Stage A done (236 tasks); collection (job 7443774) is queued; see [Exp. 2](#exp-2-raw-state-fine-tuning-in-progress-branch-exp2-raw-state) |
-| H1, ontological > raw | Exp. 3 vs Exp. 2, paired per task | Trained Exp. 3 not started. The inference-only variant (`agents/ontology/`, frozen Gemma, compared with Exp. 1) is built; its jobs (7420536, 7420537) are on hold while Exp. 2 runs |
-| H2, fusion > raw | Exp. 4 vs Exp. 2, paired per task | Not started |
-| H3, combined > both | Exp. 5 vs Exp. 3 and Exp. 4, paired per task | Not started |
+| H1, ontological > raw | Exp. 3 vs Exp. 2, paired per task | Trained Exp. 3 not started. **Frozen variant done:** ontology 29.8%, flat 29.8% (Exp. 3) vs raw 25.9% (Exp. 1, same limits). Paired comparison not yet run |
+| H2, fusion > raw | Exp. 4 vs Exp. 2, paired per task | Trained variant (Exp. 2's adapter) not run. **Frozen variant done** under 65k/30 minutes: fusion 28.3% vs raw 25.9% (Exp. 1). Paired comparison not yet run. See [Exp. 4](#exp-4-learned-fusion-frozen-runs-done) |
+| H3, combined > both | Exp. 5 vs Exp. 3 and Exp. 4, paired per task | **Frozen variant done:** combined 32.1% vs ontology 29.8% (Exp. 3) and fusion 28.3% (Exp. 4), all under 65k/30 minutes. Paired comparison not yet run. See [Exp. 5](#exp-5-combined-state-frozen-runs-done) |
 
 Each comparison should report resolution rate, tool calls per issue and localization recall@k, plus the paired statistics described in [Analysis](#analysis-method).
 
@@ -143,7 +143,7 @@ Localization is measured at the file level against the non-test files the refere
 - **Malformed tool calls happen:** some calls had broken argument names, such as `start_line"`. That supports the SFT warm start for tool syntax.
 - **Tokens:** mean 234,758 prompt tokens and 9,152 completion tokens per run. vLLM's prefix cache hit rate was about 79% in the smoke test.
 
-## Exp. 1, 50-call budget (in progress)
+## Exp. 1, 50-call budget (done 2026-12-02)
 
 - **Smoke test (2026-11-28, job 7379920):** one task (`fastapi_15661`) on an A100.
   - vLLM started and ran at about 78 tokens/s. The agent made 41 tool calls in 367 s and submitted a patch.
@@ -164,7 +164,22 @@ Localization is measured at the file level against the non-test files the refere
   - **Context overflow:** vLLM served 32,768 tokens and every request reserved 8,192 for output, so prompts over about 24,500 tokens were rejected. Compaction every 15 calls didn't keep up when the agent read large files.
   - **The time limit wasn't just a safety net:** 17% of runs hit 15 minutes, even on an H100.
   - **Not comparable with later runs:** the limits were raised afterwards (65,536 tokens, 30 minutes). Seed 1 has to be rerun with the new limits. Its old results were renamed on PACE to `results/baseline_ctx32k_15min_seed1`, so the rerun can use the normal name and the `baseline_12b_calls50_seed*` pattern only picks up runs under the new limits.
-- **To fill in:** the 3 seeds under the new limits, the same tables as above, and the budget-sensitivity comparison with the 4-minute run.
+
+### Results under 65k context and 30 minutes (Steven, 2026-12-02, branch `exp5-combined`)
+
+**Runs:** `baseline_12b_calls50_seed{1,2,3}` (`agents/gemma_baseline`): frozen Gemma 4 12B, raw state with compaction, 50 calls, 30 minutes, 65,536-token context, 4 tasks at a time, first free GPU of `HX00|A100-80GB|A100-40GB|L40S` on `ice-gpu,coc-gpu`. These are the same settings as the Exp. 3, 4 and 5 runs, so this is the reference point for all of them. Every seed completed all 112 tasks; seeds that reached the 8-hour job limit were finished by a resume job that ran only the remaining tasks. All parts ran commit `08e6bbc`; `run.json` marks them "dirty" only because of the untracked SWE-Gym task list `tasks/swegym_valid.json`, which evaluation doesn't read. Archives: `reports/baseline_12b_calls50/` (results, traces, patches, logs).
+
+| Seed | Resolved | Ended at a budget | Other ending | Mean tool calls |
+|---|---|---|---|---|
+| 1 | 31/112 (27.7%) | 43 | 0 | 40.5 |
+| 2 | 27/112 (24.1%) | 53 | 1 | 40.3 |
+| 3 | 29/112 (25.9%) | 51 | 1 | 40.2 |
+| **Mean per-task pass rate** | **25.9%** (95% bootstrap CI 19.3–33.0%) | 49 per seed | | 40.3 |
+
+- **How runs ended (336 runs):** 187 submitted a patch, 147 hit a budget (50 calls or 30 minutes), 2 ended otherwise ("other" is `summarize.py`'s error column; in earlier runs it was the agent stopping without `submit_patch`).
+- **By repository:** fastapi 27.3% (61 tasks), rich 20.7% (45), requests 60.0% (5), httpx 0% (1).
+- **Budget sensitivity:** 18.8% with the 4-minute limit, 22.3% for the single seed under 32k/15 minutes, 25.9% here.
+- **To add:** the split of budget endings into the 50-call and 30-minute limits, and each seed's GPU.
 
 ## H1 variant: ontological state on frozen Gemma (queued)
 
@@ -232,7 +247,7 @@ All 6 seeds completed all 112 tasks (2026-12-02).
 - **By repository:** fastapi 28.4% (ontology) vs 29.0% (flat), 61 tasks; rich 28.9% vs 28.9%, 45 tasks; requests 60.0% vs 53.3%, 5 tasks; httpx 0% for both.
 - **Consistency across seeds** (tasks passed in 0/1/2/3 seeds): ontology 68/11/10/23; flat 62/16/18/16.
 - **Representation doesn't matter here:** with identical information, the five labelled sections resolve exactly as often as the same items as plain text, with a tight interval. Any effect of the state comes from its information, not its organisation. This answers the proposal grader's question.
-- **The comparison with Exp. 1 is confounded:** the 4-minute baseline also had far tighter limits. The H1 test needs the raw-state baseline under the same limits (`baseline_12b_calls50`, being rerun by a groupmate). Dylan's earlier 50-call raw seed scored 22.3% under the older 32k/15-minute limits, on an H100.
+- **The comparison with Exp. 1 is confounded:** the 4-minute baseline also had far tighter limits. The H1 test needs the raw-state baseline under the same limits: `baseline_12b_calls50`, done 2026-12-02 (25.9%; see [Exp. 1, 50-call budget](#exp-1-50-call-budget-done-2026-12-02)). Dylan's earlier 50-call raw seed scored 22.3% under the older 32k/15-minute limits, on an H100.
 - **Time-limit caveat:** 42–50 runs per condition hit 30 minutes, none resolved; the L40S is slower than the H100/H200 the baseline may get. It affects both conditions about equally, so it doesn't change ontology vs flat.
 - **No harness errors:** "Stopped without `submit_patch`" is the agent ending its turn, as in the baseline. Ontology and flat seed 1 shared a node and, before the port fix, a vLLM port; flat seed 1 shows no connection errors.
 
@@ -360,6 +375,67 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
 - **Training:** job 7420742, after all collection jobs (7443774) have ended, whether or not each finished in time. A half that runs out of time still leaves its finished runs, and training stops itself if fewer than 50 examples are usable.
 - **Evaluation:** job 7420743, at most 2 seeds at once, after training succeeds.
 
+## Exp. 4: learned fusion (frozen runs done)
+
+**Method:**
+- **Encoder:** a cross-attention fusion encoder `E_φ` (`learned_fusion/`, about 3M parameters).
+  - **Queries:** the agent's state at each model call: issue chunks, code it viewed or edited, its last 8 actions, and the latest tool output. Each is a mean-pooled Gemma 4 token embedding plus a learned type embedding.
+  - **Keys and values:** candidate code entities from the task's repository (module headers, functions, classes, methods; parsed with `ast`, linked by calls and class membership). Each carries learned flags: in a file the agent opened, a graph neighbour of viewed code, named in the issue, or shown before.
+  - **Scoring:** `ContextSelector` scores each candidate from its value vector and the mean attended context.
+- **What Gemma receives:** the top 5 entities go into the latest tool result as a `<repository_context>` block of at most about 2,000 tokens. The raw transcript, compaction, prompt, tools, budgets and sampling are those of the raw-state agent.
+- **Why selection instead of soft prompts:** vLLM 0.19 accepts prompt embeddings only for a whole prompt on its completions endpoint, without prefix caching, while the agent uses chat completions with tool calls.
+
+**Training (Gemma frozen):**
+1. **Warm start:** a multi-positive softmax loss over the candidate pool. The positives are the entities each SWE-Gym reference patch changes, at the first call and at states replayed from Exp. 2's collection runs.
+2. **Optional GRPO:** G = 4 runs per task with Gumbel-sampled top-k selections. The advantage is the group-normalized 0/1 resolution reward, and the policy is the Plackett-Luce probability of each call's ordered selection. The loss is a clipped surrogate (ε = 0.2) with a small L2 pull toward the warm start.
+
+The 112 evaluation tasks are never used for training; the scripts refuse them.
+
+**Conditions:** `fusion` (frozen Gemma) vs Exp. 1, and `fusion_sft` (Exp. 2's adapter) vs Exp. 2 for H2. Each is 3 seeds × 112 tasks with the Exp. 1 settings.
+
+**Offline result to report:** held-out localization recall@k on SWE-Gym, learned scores vs cosine retrieval, from `results/train_fusion/warmstart_summary.json`.
+
+**Results (frozen, 65k context and 30 minutes, Steven, 2026-12-02, branch `exp5-combined`):** `fusion_v2_12b_calls50_seed{1,2,3}` (`agents/fusion`, warm-started encoder `results/train_fusion/selector.pt`), with the same settings, GPU list and commit (`08e6bbc`) as the 50-call Exp. 1. Every seed completed all 112 tasks. Archives: `reports/exp4_frozen/`; the per-call encoder logs (`part-*/fusion/`) and the copied encoder weights stay on PACE (the encoder's SHA-256 is in each part's `run.json`).
+
+| Seed | Resolved | Ended at a budget | Other ending | Mean tool calls |
+|---|---|---|---|---|
+| 1 | 33/112 (29.5%) | 51 | 1 | 38.3 |
+| 2 | 29/112 (25.9%) | 50 | 0 | 36.9 |
+| 3 | 33/112 (29.5%) | 45 | 3 | 35.6 |
+| **Mean per-task pass rate** | **28.3%** (95% bootstrap CI 20.8–35.7%) | 49 per seed | | 36.9 |
+
+- **How runs ended (336 runs):** 186 submitted, 146 hit a budget, 4 ended otherwise.
+- **By repository:** fastapi 26.2% (61 tasks), rich 23.0% (45), requests 100% (5), httpx 33.3% (1).
+- **Earlier runs, not comparable:** `fusion_12b_calls50_seed{1,2,3}` under the old 32k context and 15 minutes resolved 29/112 in every seed (25.9%). Report them only as a side note.
+
+**Offline result (warm start, 23 held-out SWE-Gym tasks, first-call states):** file recall@5 61.6% for the learned encoder vs 17.4% for cosine retrieval; entity recall@5 43.5% vs 0%.
+
+## Exp. 5: combined state (frozen runs done)
+
+**Method:** the H3 condition combines Exps. 3 and 4 as the proposal describes: the raw interaction is first projected into the ontology fields, and those fields are the fusion encoder's inputs.
+- **State:** exactly Exp. 3's version-2 state (task prompt, `<agent_state>` with the five fields, the last 6 raw turns, no compaction), plus a sixth section, `<selected_code>`, holding the top 5 entities the encoder selects.
+- **Encoder inputs:** each ontology field's items, embedded as in Exp. 4 and tagged with one learned type per field (`f_task`, `f_semantic`, `f_structural`, `f_dynamic`, `f_history`). `f_task` also includes the issue text in chunks.
+- **Candidates and scoring:** the same code index, candidate pool, structural flags and `ContextSelector` as Exp. 4.
+- **Request fitting:** the whole request is counted with Gemma's tokenizer under the limit derived from the 65,536-token context. The fields shrink first, then entities are dropped.
+- **Training:** the same warm start (and optional GRPO) as Exp. 4, with states replayed into the ontology fields. It produces a separate encoder; Gemma stays frozen.
+- **Conditions:** `combined` (frozen Gemma) vs `ontology` (Exp. 3) and `fusion` (Exp. 4) under the same limits, paired per task. `combined_sft` adds Exp. 2's adapter if time allows.
+
+**Caveats:** the proposal's Exp. 5 trains LoRA with GRPO on the combined state; this version keeps Gemma frozen. The selection adds a section rather than replacing the fields. In training, SWE-Gym's `f_structural` comes from our code index, because SWE-Gym has no benchmark graphs.
+
+**Results (frozen, 65k context and 30 minutes, Steven, 2026-12-02, branch `exp5-combined`):** `combined_12b_calls50_seed{1,2,3}` (`agents/combined`, warm-started encoder `results/train_combined/selector.pt`, job 7460034), with the same settings, GPU list and commit (`08e6bbc`) as the 50-call Exp. 1. A CPU preflight (job 7460736) passed first. Every seed completed all 112 tasks. Archives: `reports/exp5_frozen/`; the per-call state and encoder logs (`part-*/combined/`) and the copied encoder weights stay on PACE.
+
+| Seed | Resolved | Ended at a budget | Other ending | Mean tool calls |
+|---|---|---|---|---|
+| 1 | 36/112 (32.1%) | 30 | 1 | 40.9 |
+| 2 | 29/112 (25.9%) | 38 | 1 | 38.4 |
+| 3 | 43/112 (38.4%) | 38 | 1 | 38.1 |
+| **Mean per-task pass rate** | **32.1%** (95% bootstrap CI 25.0–39.6%) | 35 per seed | | 39.1 |
+
+- **How runs ended (336 runs):** 227 submitted, 106 hit a budget, 3 ended otherwise.
+- **By repository:** fastapi 32.8% (61 tasks), rich 25.9% (45), requests 80.0% (5), httpx 33.3% (1).
+- **Seed spread:** 25.9% to 38.4%, the widest of any condition, so single seeds say little.
+- **Memory event:** Slurm logged one out-of-memory kill in seed 3's first job (7460739; peak 50.3 GB against the 48 GB limit). Not yet examined whether it caused seed 3's one "other" ending.
+
 ## PACE job plan (2026-11-30)
 
 At most 3 GPU jobs run at once. Phases are chained with Slurm dependencies, and arrays are throttled.
@@ -394,7 +470,8 @@ python scripts/analyze_runs.py \
 
 ## Data still needed
 
-1. **Exp. 1 at the 50-call budget:** 3 seeds under the new limits (seed 1 rerun plus held seeds 2–3).
+1. ~~**Exp. 1 at the 50-call budget**~~: done 2026-12-02 (25.9%).
 2. **SFT warm-start data:** successful multi-turn runs, not only reference diffs, so the model learns tool syntax. They must come from tasks outside the 112, such as SWE-Gym, to avoid training on the test set.
 3. **SWE-Gym code graphs:** these have to be built for any SWE-Gym training tasks. Reuse the benchmark's AST pipeline.
-4. **Exp. 2–5 evaluation runs:** 3 seeds × 112 tasks each, with the settings above. Save each run's archive in `reports/` and add its tables here.
+4. **Exp. 2–5 evaluation runs:** frozen Exps. 3, 4 and 5 are done (archives in `reports/exp3_frozen/`, `reports/exp4_frozen/`, `reports/exp5_frozen/`). Still needed: Exp. 2 and the trained variants (`fusion_sft`, `combined_sft`), which need Exp. 2's adapter.
+5. **Paired comparisons** of the frozen conditions (H1–H3 variants) with `scripts/analyze_runs.py`.

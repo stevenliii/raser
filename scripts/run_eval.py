@@ -75,6 +75,13 @@ VLLM_EXTRA_ARGS = {
 CURRENT_TASK: contextvars.ContextVar[str] = contextvars.ContextVar('current_task')
 # state.yaml representations that replace the raw transcript, and the format each renders.
 STATE_FORMATS = {'ontology': 'structured', 'ontology_flat': 'flat'}
+# Exp. 4: keeps the raw transcript and adds the fusion encoder's selection (scripts/fusion_state.py).
+FUSION = 'fusion'
+# Exp. 5: the ontology state (as Exp. 3) plus the fusion encoder's selection, scored from the
+# ontology fields (scripts/combined_state.py).
+COMBINED = 'combined'
+# States that load a fusion encoder, and the default checkpoint for each.
+ENCODER_STATES = {FUSION: 'results/train_fusion/selector.pt', COMBINED: 'results/train_combined/selector.pt'}
 
 
 class TaskEvaluator(Evaluator):
@@ -109,8 +116,9 @@ def use_task_envs(env_dir: Path) -> None:
 
 def events_compaction(representation: str) -> EventsCompactionConfig | None:
     """The starter notebook's compaction, for the raw transcript only. A state plugin replaces
-    the transcript, so compaction would only add summarizing model calls whose output it drops."""
-    if representation != 'raw':
+    the transcript, so compaction would only add summarizing model calls whose output it drops.
+    The fusion state keeps the raw transcript, so it keeps compaction too."""
+    if representation not in ('raw', FUSION):
         return None
     return EventsCompactionConfig(compaction_interval=15, overlap_size=2, token_threshold=14336, event_retention_size=5)
 
@@ -303,7 +311,7 @@ def main() -> None:
     state_path = agent_dir / 'state.yaml'
     state = yaml.safe_load(state_path.read_text(encoding='utf-8')) if state_path.exists() else {}
     representation = state.get('representation', 'raw')
-    if representation not in STATE_FORMATS and representation != 'raw':
+    if representation not in STATE_FORMATS and representation not in ('raw', *ENCODER_STATES):
         sys.exit(f'Unknown state representation in {state_path}: {representation}')
     if representation != 'raw' and 'request_tokens' not in state:
         # The request limit follows vLLM's context, so the state agents get the same room as
@@ -311,6 +319,13 @@ def main() -> None:
         sampling_path = agent_dir / 'configs' / 'sampling.yaml'
         sampling = yaml.safe_load(sampling_path.read_text(encoding='utf-8')) if sampling_path.exists() else {}
         state['request_tokens'] = args.max_model_len - int(sampling.get('max_output_tokens', 8192)) - 512
+    encoder = None
+    if representation in ENCODER_STATES:
+        # Like the adapter check: without its encoder the run would really be the raw baseline
+        # (Exp. 4) or the ontology state (Exp. 5).
+        encoder = ROOT / state.get('encoder', ENCODER_STATES[representation])
+        if args.mode == 'agent' and not encoder.exists():
+            sys.exit(f'Fusion encoder {encoder} is missing. Train it with slurm/train_fusion.sbatch')
     part_dir = run_dir / f'part-{attempts + 1:03d}'
     commit = subprocess.run(
         ['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True, check=False
@@ -319,6 +334,15 @@ def main() -> None:
         ['git', 'status', '--porcelain'], cwd=ROOT, capture_output=True, text=True, check=False
     ).stdout.strip()
     part_dir.mkdir()
+    if encoder is not None and encoder.exists():
+        import torch
+
+        from fusion_state import sha256
+
+        shutil.copyfile(encoder, part_dir / 'fusion_encoder.pt')
+        state = {**state, 'encoder_sha256': sha256(encoder),
+                 'encoder_metadata': {k: v for k, v in torch.load(encoder, map_location='cpu', weights_only=False)
+                                      .get('metadata', {}).items() if k in ('stage', 'state', 'embedder', 'init', 'runs', 'context_types')}}
     (part_dir / 'run.json').write_text(
         json.dumps(
             {
@@ -375,7 +399,25 @@ def main() -> None:
     )
     if args.task_envs:
         use_task_envs(args.task_envs.resolve())
-    if representation != 'raw' and args.mode == 'agent':
+    if representation in ENCODER_STATES and args.mode == 'agent':
+        if representation == FUSION:
+            from fusion_state import install as install_encoder_state
+            extra = {}
+        else:
+            from combined_state import install as install_encoder_state
+            extra = {'max_tool_calls': int(budgets['max_tool_calls'])}
+        install_encoder_state(
+            data_dir=args.data_dir,
+            part_dir=part_dir,
+            current_task=CURRENT_TASK,
+            state=state,
+            encoder_path=part_dir / 'fusion_encoder.pt',
+            embed_model=ROOT / state.get('embed_model', f'models/{model}'),
+            tokenizer_path=args.model_path,
+            seed=args.seed,
+            **extra,
+        )
+    elif representation != 'raw' and args.mode == 'agent':
         from ontology_state import DEFAULT_STATE_TOKENS
         from ontology_state import install as install_ontology_state
 

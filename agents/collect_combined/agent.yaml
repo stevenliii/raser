@@ -1,0 +1,16 @@
+# Exp. 5 GRPO collection: agents/combined with the encoder's selections sampled instead of greedy.
+# Gemma's sampling stays at the evaluation setting (temperature 0.2), as for agents/collect_fusion.
+name: collect_combined
+model: gemma-4-12b-it-qat-w4a16-ct
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+  - get_code_neighbors
+  - search_similar_code
+  - get_code_subgraph
+generate_content_config: !include configs/sampling.yaml

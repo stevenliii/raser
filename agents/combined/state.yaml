@@ -1,0 +1,18 @@
+# State representation, read by scripts/run_eval.py. See scripts/combined_state.py.
+# combined (Exp. 5): Exp. 3's ontology state (agents/ontology: the task prompt, an <agent_state>
+# block with the five fields, the last few raw turns), plus a <selected_code> section inside the
+# block: the top-k code entities the fusion encoder scores from the five ontology fields.
+representation: combined
+version: 1
+# Exp. 3's settings, unchanged
+recent_turns: 6
+state_tokens: 10000             # the five fields; the selection comes on top
+# Exp. 4's settings, unchanged
+index_dir: fusion_index         # under the data dir; scripts/build_code_index.py
+embed_model: models/gemma-4-12b-it-qat-w4a16-ct  # its embed_tokens and tokenizer; must match the index
+top_k: 5                        # entities shown per model call
+block_chars: 7000               # about 2,000 tokens
+# request_tokens isn't set: run_eval.py derives it from vLLM's context (--max-model-len) less the
+# output tokens. The fields shrink first, then entities are dropped, to keep the request under it.
+encoder: results/train_combined/selector.pt   # trained with train_fusion.py --state combined
+selection: greedy
