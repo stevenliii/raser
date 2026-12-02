@@ -452,12 +452,16 @@ At most 3 GPU jobs run at once. Phases are chained with Slurm dependencies, and 
 
 ```bash
 python scripts/analyze_runs.py \
-  --condition exp1=results/baseline_12b_calls50_seed* \
-  --condition exp2=results/raw_state_seed* \
-  --condition exp3=results/ontology_seed* \
-  --compare exp3:exp2 --compare exp2:exp1 \
+  --condition exp1='results/baseline_12b_calls50_seed*' \
+  --condition exp3='results/ontology_v2_12b_calls50_seed*' \
+  --condition flat='results/ontology_flat_v2_12b_calls50_seed*' \
+  --condition exp4='results/fusion_v2_12b_calls50_seed*' \
+  --condition exp5='results/combined_12b_calls50_seed*' \
+  --compare exp3:exp1 --compare exp4:exp1 --compare exp5:exp1 --compare exp5:exp3 --compare exp5:exp4 \
   --json results/analysis.json
 ```
+
+These are the frozen conditions, with the run names used in the `reports/` archives; extract the archives into `results/` first. Exp. 2 and the trained variants would add `--condition exp2=...` and compare against it.
 
 - **Resolution rate:** the mean over seeds, with a 95% bootstrap interval over tasks (each task's mean pass rate across seeds; 10,000 samples, fixed seed).
 - **Paired comparisons:** H1–H3 compare conditions on the same tasks. For each task, the difference in mean pass rate between the two conditions, with:

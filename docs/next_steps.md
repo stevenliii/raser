@@ -12,11 +12,11 @@ Last updated: 2026-12-02.
 |---|---|---|---|---|
 | 1 | Frozen Gemma, raw state | Ronald, Steven (50-call rerun) | `main` | **Done.** 4-minute limit: 18.8%. 50 calls, 30 minutes, 65k context: **25.9%** (`baseline_12b_calls50`, 3 seeds, 2026-12-02, Steven). Archives in `reports/baseline_12b_calls50/` |
 | 2 | Trained raw state (rejection-sampling SFT) | Dylan | `exp2-raw-state` | Current team focus. SWE-Gym tasks ready (236). Collection (7443774, 4 jobs), training (7420742) and evaluation (7420743) queued |
-| 3 | Ontological state | Ronald | `exp3-ontology-state` | **Frozen version 2 done** (all 6 seeds, 2026-12-02). Ontology 29.8% vs flat 29.8% (paired +0.0, CI −3.9 to +4.2). Results in `reports/paper.md`, archives in `reports/exp3_frozen/`. Waiting on the 50-call raw baseline for H1 |
-| 4 | Learned fusion | Steven | `exp5-combined` | **Frozen runs done** under 65k/30 minutes (2026-12-02): `fusion_v2_12b_calls50`, **28.3%** (3 seeds). Results in `reports/paper.md`, archives in `reports/exp4_frozen/`. Trained variant (`fusion_sft`) not run: needs Exp 2's adapter |
-| 5 | Combined | Steven | `exp5-combined` | **Frozen runs done** under 65k/30 minutes (2026-12-02): `combined_12b_calls50`, **32.1%** (3 seeds). Results in `reports/paper.md`, archives in `reports/exp5_frozen/`. One memory event in seed 3 to examine |
+| 3 | Ontological state | Ronald | `exp3-ontology-state` | **Frozen version 2 done** (all 6 seeds, 2026-12-02). Ontology 29.8% vs flat 29.8% (paired +0.0, CI −3.9 to +4.2). Results in `reports/paper.md`, archives in `reports/exp3_frozen/`. The 50-call raw baseline is now done (25.9%), so the H1 comparison can run |
+| 4 | Learned fusion | Steven | `main` | **Frozen runs done** under 65k/30 minutes (2026-12-02): `fusion_v2_12b_calls50`, **28.3%** (3 seeds). Results in `reports/paper.md`, archives in `reports/exp4_frozen/`. Trained variant (`fusion_sft`) not run: needs Exp 2's adapter |
+| 5 | Combined | Steven | `main` | **Frozen runs done** under 65k/30 minutes (2026-12-02): `combined_12b_calls50`, **32.1%** (3 seeds). Results in `reports/paper.md`, archives in `reports/exp5_frozen/`. One memory event in seed 3 to examine |
 
-`exp3-ontology-state` (which includes `exp2-raw-state`) was merged into `main` on 2026-12-02, so `main` has the Exp 2 pipeline, the ontology state and the frozen Exp 3 results. `exp5-combined` (which includes `exp4-learned-fusion`) holds Exps 4 and 5 and the 50-call baseline results, and is merged into `main` the same way; after that, `main`, `exp4-learned-fusion` and `exp5-combined` are identical. Start new work from `main`.
+`exp3-ontology-state` (which includes `exp2-raw-state`) was merged into `main` on 2026-12-02, so `main` has the Exp 2 pipeline, the ontology state and the frozen Exp 3 results. `exp5-combined` (which includes `exp4-learned-fusion`) was merged into `main` the same way later that day, with Exps 4 and 5 and the 50-call baseline results. `exp3-ontology-state`, `exp4-learned-fusion` and `exp5-combined` add nothing beyond `main`. Start new work from `main`.
 
 ## Experiment 1
 
@@ -39,14 +39,14 @@ Last updated: 2026-12-02.
    - `AGENT=agents/ontology_flat RUN_PREFIX=ontology_flat_v2_12b_calls50 sbatch --array=1-3 slurm/baseline.sbatch`
    
    If a bug is found mid-run, cancel, **delete the run folders** and resubmit; resuming would mix versions.
-3. **Analyze** against `baseline_12b_calls50` with `scripts/analyze_runs.py`: ontology vs raw (H1, frozen), flat vs raw (information), ontology vs flat (representation). Archive runs to `reports/`.
+3. **Analyze** against `baseline_12b_calls50` (done 2026-12-02, archives in `reports/baseline_12b_calls50/`) with `scripts/analyze_runs.py`: ontology vs raw (H1, frozen), flat vs raw (information), ontology vs flat (representation). Archive runs to `reports/`.
 4. **Analysis caveat (L40S):** on the L40S, 8–17% of runs hit the 30-minute limit. Report each condition's time-limit hits and GPUs, and also compare only on tasks where neither run timed out.
 5. **Optional, after the full set: fast-GPU check.** Rerun 1 seed each of ontology, flat and the raw baseline with `sbatch --constraint="HX00|A100-80GB|A100-40GB" ...` (no L40S), under new run names (for example `ontology_v2_fastgpu_seed1`), and check the ranking holds.
 6. **Optional, trained Exp 3:** when Exp 2's collection and training work, re-render its successful runs in the ontology format (`OntologyState.record` replays them, as `tests/test_ontology_state.py` does), train a LoRA with the same `train_sft.py` settings, evaluate 3 seeds with the ontology agent plus adapter.
 
 ## Experiment 4: learned fusion
 
-Branch `exp4-learned-fusion`, built on `exp3-ontology-state`. Reasons for each choice are in `docs/design_decisions.md` under "Experiments 4 and 5".
+On `main` since 2026-12-02 (built on branch `exp4-learned-fusion`). Reasons for each choice are in `docs/design_decisions.md` under "Experiments 4 and 5".
 
 **What it is (as built).** The fusion encoder `E_φ` (`learned_fusion/encoder.py`, wrapping the milestone's `CrossAttentionFusion` and `ContextSelector`) cross-attends from the agent's state to the repository's code:
 - **Query side:** the issue in chunks, code the agent viewed or edited, its last 8 actions and the latest tool output. Each item is a mean-pooled Gemma token embedding with a learned type tag.
@@ -58,7 +58,7 @@ Branch `exp4-learned-fusion`, built on `exp3-ontology-state`. Reasons for each c
 1. **Warm start:** supervised localization on SWE-Gym. The labels are the entities each reference patch changes. The states are the first call, plus states replayed from Exp 2's collection traces if they exist. 10% of tasks are held out; held-out recall@k is reported for the encoder and for plain cosine retrieval.
 2. **GRPO (optional, if time allows):** sample the encoder's selections in G = 4 runs per task, then apply GRPO's clipped surrogate to the selection log-probabilities, with group-relative advantages from the 0/1 resolution reward. LoRA isn't updated.
 
-**Runbook on PACE** (all from `~/scratch/raser` on branch `exp4-learned-fusion`):
+**Runbook on PACE** (all from `~/scratch/raser` on `main`):
 
 | Step | Command | Needs | Time |
 |---|---|---|---|
@@ -96,7 +96,7 @@ python scripts/analyze_runs.py \
 
 ## Experiment 5: combined
 
-Branch `exp5-combined` (Exp 4 merged into `exp3-ontology-state`). Reasons for each choice are in `docs/design_decisions.md` under "Experiments 4 and 5".
+On `main` since 2026-12-02 (built on branch `exp5-combined`, which merged Exp 4 into `exp3-ontology-state`). Reasons for each choice are in `docs/design_decisions.md` under "Experiments 4 and 5".
 
 **What it is (as built).** `agents/combined` uses `scripts/combined_state.py`:
 - **The state is Exp 3's,** unchanged: the task prompt, an `<agent_state>` block with the five fields, and the last 6 raw turns. No compaction. Same prompt, tools, sampling, budgets (50 calls, 30 minutes) and GPU list as `agents/ontology`.
@@ -107,7 +107,7 @@ Branch `exp5-combined` (Exp 4 merged into `exp3-ontology-state`). Reasons for ea
 
 **Training:** the same `scripts/train_fusion.py` with `--state combined` (`STATE=combined` for the Slurm job). It trains a separate encoder with the five ontology types, written to `results/train_combined/`. Exp 4's encoder can't be reused: its context types differ, and both installs refuse the wrong kind. SWE-Gym tasks have no benchmark graph, so in training `f_structural` comes from a graph built from the code index. Evaluation uses only the benchmark graphs, exactly as Exp 3.
 
-**Runbook on PACE** (from the repo on branch `exp5-combined`, after Exp 4's steps 0–1, which build the indexes Exp 5 reuses):
+**Runbook on PACE** (from the repo on `main`, after Exp 4's steps 0–1, which build the indexes Exp 5 reuses):
 
 | Step | Command | Needs | Time |
 |---|---|---|---|

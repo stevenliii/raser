@@ -152,7 +152,7 @@ Always use `scripts/run_eval.py` rather than `swegemma eval`, because the CLI ig
 
 ### Experiments 2–5
 
-Experiments 2–5 use the same evaluation job with another agent, for example `AGENT=agents/fusion RUN_PREFIX=fusion_12b_calls50 sbatch --array=1-3 slurm/baseline.sbatch`. Their preparation and training steps are in [`docs/next_steps.md`](docs/next_steps.md). Experiment 4 (learned fusion) needs a code index (`slurm/build_fusion_index.sbatch`) and a trained encoder (`slurm/train_fusion.sbatch warmstart`) first. Experiment 5 (combined, `agents/combined`) reuses the index and trains its own encoder (`STATE=combined sbatch slurm/train_fusion.sbatch warmstart`).
+Experiments 2–5 use the same evaluation job with another agent, for example `AGENT=agents/combined RUN_PREFIX=combined_12b_calls50 sbatch --array=1-3 slurm/baseline.sbatch`. Their preparation and training steps are in [`docs/next_steps.md`](docs/next_steps.md). Experiment 4 (learned fusion) needs a code index (`slurm/build_fusion_index.sbatch`) and a trained encoder (`slurm/train_fusion.sbatch warmstart`) first. Experiment 5 (combined, `agents/combined`) reuses the index and trains its own encoder (`STATE=combined sbatch slurm/train_fusion.sbatch warmstart`).
 
 ## 5. Results
 
@@ -180,6 +180,18 @@ scp <username>@login-ice.pace.gatech.edu:~/scratch/raser/results/saved/baseline_
 ```
 
 Each archive has `task_results.jsonl` with one row per task, plus the agent's patches, test output and full traces. To look through one, extract it with `tar -xzf reports/baseline_12b/baseline_12b_seed1.tar.gz -C results`.
+
+### Frozen results under the current limits
+
+Frozen Gemma 4 12B, 3 seeds × 112 tasks, 50 tool calls, 30 minutes, 65,536-token context, the same GPU list for every condition. Full tables and caveats are in [`reports/paper.md`](reports/paper.md); paired comparisons haven't been run yet.
+
+| Condition | Agent | Mean pass rate (95% CI) | Archives |
+|---|---|---|---|
+| Exp 1, raw state | `agents/gemma_baseline` | 25.9% (19.3–33.0%) | `reports/baseline_12b_calls50/` |
+| Exp 3, ontology state | `agents/ontology` | 29.8% (22.3–37.5%) | `reports/exp3_frozen/` |
+| Exp 3, flat ablation | `agents/ontology_flat` | 29.8% (22.9–36.9%) | `reports/exp3_frozen/` |
+| Exp 4, learned fusion | `agents/fusion` | 28.3% (20.8–35.7%) | `reports/exp4_frozen/` |
+| Exp 5, combined | `agents/combined` | 32.1% (25.0–39.6%) | `reports/exp5_frozen/` |
 
 ### Experiment 1 results with a 4-minute limit
 
