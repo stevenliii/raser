@@ -199,9 +199,42 @@ This is an inference-only test of H1: the same frozen model, system prompt, tool
 - 2026-11-30, version 1: replaying baseline runs of `rich_3278` (5 tool calls) and `rich_3521` (19 tool calls) through the plugin gave a state of about 1.4k and 2.8k characters. The request shrank from 11 and 39 turns to 7. The turns alternate user and model, and each request ends on a user turn.
 - 2026-11-30, version 2 (`tests/test_ontology_state.py`): over all 2,741 model calls of the 112 seed-1 runs, the state was a median of 6,214 tokens (maximum 10,000), and the estimated request a median of 14,260 (maximum 23,977, under the 24,000 limit the 32,768-token context allowed at the time). The state shrank to fit on 23 calls. Both formats contain identical items. For all 129 tasks, the initial state contains no added line from the reference patch or test patch. Token counts are estimates; Gemma's tokenizer wasn't used.
 
-**Jobs (2026-11-30):** `ontology_12b_calls50_seed{1,2,3}`, with the same budgets, GPU and settings as the baseline, using **version 1** of the state.
-- **Seed 1** (job 7420536) starts after the baseline (job 7418352) has ended. It doubles as the smoke test.
-- **Seeds 2 and 3** (job 7420537) run one at a time, only if seed 1 succeeds.
+**Version 1 jobs (Dylan, 2026-11-30):** `ontology_12b_calls50_seed{1,2,3}`, using **version 1** of the state (jobs 7420536 and 7420537, on hold). These aren't the runs reported below.
+
+### Version 2 results (Ronald, 2026-12-01, branch `exp3-ontology-state`)
+
+**Runs:** `ontology_v2_12b_calls50_seed{1,2,3}` (`agents/ontology`) and `ontology_flat_v2_12b_calls50_seed{1,2,3}` (`agents/ontology_flat`): frozen Gemma 4 12B, 50 calls, 30 minutes, 65,536-token context, 4 tasks at a time. A 2-task smoke test (`rich_2725`, `rich_4079`, the largest requests) passed first and gated the seeds automatically (`scripts/check_smoke.py`). **Every seed ran on an L40S** (`coc-gpu`). Seeds that reached the 8-hour job limit were finished by a resume job that ran only the remaining tasks. Archives: `reports/exp3_frozen/` (results, traces, patches, logs); the per-call state logs are kept separately (12–16 MB per seed, not in the repo).
+
+**Ontology seed 3 is at 108 of 112 tasks;** its resume job (7460558) was still queued on 2026-12-02. Update the numbers when it finishes.
+
+| Seed | Ontology | Flat |
+|---|---|---|
+| 1 | 36/112 (32.1%) | 30/112 (26.8%) |
+| 2 | 33/112 (29.5%) | 31/112 (27.7%) |
+| 3 | 30/108 (27.8%) | 39/112 (34.8%) |
+| **Mean per-task pass rate** | **29.8%** (95% bootstrap CI 22.3–37.5%) | **29.8%** (22.9–36.9%) |
+
+**Paired comparisons** (per-task mean pass rate over seeds, paired bootstrap over the 112 tasks, 10,000 samples):
+
+| Comparison | Difference | 95% CI | Tasks better / worse |
+|---|---|---|---|
+| Ontology vs flat (representation) | +0.0 points | −3.9 to +4.2 | 13 / 15 |
+| Ontology vs Exp. 1, 4-minute budget | +11.0 | +6.0 to +16.7 | 26 / 6 |
+| Flat vs Exp. 1, 4-minute budget | +11.0 | +5.4 to +16.7 | 30 / 9 |
+
+| How runs ended | Ontology (332 runs) | Flat (336 runs) |
+|---|---|---|
+| Finished (submitted) | 228 | 240 |
+| 50-call limit | 49 | 52 |
+| 30-minute limit | 49 | 42 |
+| Stopped without `submit_patch` | 6 | 2 |
+
+- **By repository:** fastapi 28.4% (ontology) vs 29.0% (flat), 61 tasks; rich 28.9% vs 28.9%, 45 tasks; requests 60.0% vs 53.3%, 5 tasks; httpx 0% for both.
+- **Consistency across seeds** (tasks passed in 0/1/2/3 seeds): ontology 65/11/10/22 (108 tasks with 3 seeds so far); flat 62/16/18/16.
+- **Representation doesn't matter here:** with identical information, the five labelled sections resolve exactly as often as the same items as plain text, with a tight interval. Any effect of the state comes from its information, not its organisation. This answers the proposal grader's question.
+- **The comparison with Exp. 1 is confounded:** the 4-minute baseline also had far tighter limits. The H1 test needs the raw-state baseline under the same limits (`baseline_12b_calls50`, being rerun by a groupmate). Dylan's earlier 50-call raw seed scored 22.3% under the older 32k/15-minute limits, on an H100.
+- **Time-limit caveat:** 42–49 runs per condition hit 30 minutes, none resolved; the L40S is slower than the H100/H200 the baseline may get. It affects both conditions about equally, so it doesn't change ontology vs flat.
+- **No harness errors:** "Stopped without `submit_patch`" is the agent ending its turn, as in the baseline. Ontology and flat seed 1 shared a node and, before the port fix, a vLLM port; flat seed 1 shows no connection errors.
 
 **Analysis:**
 
