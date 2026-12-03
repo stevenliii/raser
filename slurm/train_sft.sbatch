@@ -4,9 +4,9 @@
 # to confirm it loads on the 4-bit QAT checkpoint. Needs models/gemma-4-12b-it
 # (slurm/download_model.sbatch --framework transformers --name gemma-4-12b-it).
 #SBATCH --job-name=raser-train
-#SBATCH --partition=ice-gpu
+#SBATCH --partition=ice-gpu,coc-gpu  # coc-gpu has A100 80 GB and a shorter queue
 #SBATCH --gres=gpu:1
-#SBATCH --constraint=HX00
+#SBATCH --constraint=HX00|A100-80GB  # bf16 12B + LoRA at 32k tokens needs 80 GB
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=96G
 #SBATCH --time=08:00:00

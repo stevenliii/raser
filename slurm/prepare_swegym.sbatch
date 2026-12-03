@@ -3,7 +3,7 @@
 # packages into envs_swegym. Needs internet, but no GPU or Podman. Resubmit to resume.
 # Then: sbatch slurm/validate_swegym.sbatch
 #SBATCH --job-name=raser-swegym
-#SBATCH --partition=ice-cpu
+#SBATCH --partition=ice-cpu,coc-cpu
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=32G
 #SBATCH --time=04:00:00

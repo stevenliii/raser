@@ -25,10 +25,13 @@ HALF=$([ $((INDEX % 2)) -eq 1 ] && echo a || echo b)
 LIST="tasks/swegym_valid_${HALF}.json"
 # Alternate tasks between the halves, so both get a mix of repos.
 python - "$HALF" <<'EOF'
-import json, sys
+import json, os, sys
 half = sys.argv[1]
 ids = json.load(open('tasks/swegym_valid.json'))
-json.dump(ids[0 if half == 'a' else 1::2], open(f'tasks/swegym_valid_{half}.json', 'w'), indent=1)
+# Write then rename, so jobs starting together never read a half-written list.
+tmp = f'tasks/swegym_valid_{half}.json.{os.getpid()}'
+json.dump(ids[0 if half == 'a' else 1::2], open(tmp, 'w'), indent=1)
+os.replace(tmp, f'tasks/swegym_valid_{half}.json')
 EOF
 echo "seed $SEED half $HALF: $(python -c "import json;print(len(json.load(open('$LIST'))))") tasks"
 python scripts/run_eval.py \

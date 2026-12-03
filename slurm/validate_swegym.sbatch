@@ -3,7 +3,7 @@
 # write the valid list to tasks/swegym_valid.json. No GPU needed. Resubmit to resume.
 # Needs slurm/prepare_swegym.sbatch first.
 #SBATCH --job-name=raser-swegym-validate
-#SBATCH --partition=ice-cpu
+#SBATCH --partition=ice-cpu,coc-cpu
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=32G
 #SBATCH --time=06:00:00
