@@ -10,9 +10,9 @@ Last updated: 2026-12-02.
 |---|---|---|
 | Exp. 1, frozen Gemma (reference point) | 3 seeds × 112 tasks, 50-call budget | **Done.** 4-minute budget: 18.8%. 50 calls, 30 minutes, 65k context (the limits every later condition uses): **25.9%**, 3 seeds (2026-12-02). See [Exp. 1, 50-call budget](#exp-1-50-call-budget-done-2026-12-02) |
 | Exp. 2, raw-state SFT + GRPO | Training pipeline, then 3 seeds × 112 tasks | Current focus (2026-11-30). Stage A done (236 tasks); collection (job 7443774) is queued; see [Exp. 2](#exp-2-raw-state-fine-tuning-in-progress-branch-exp2-raw-state) |
-| H1, ontological > raw | Exp. 3 vs Exp. 2, paired per task | Trained Exp. 3 not started. **Frozen variant done:** ontology 29.8%, flat 29.8% (Exp. 3) vs raw 25.9% (Exp. 1, same limits). Paired comparison not yet run |
-| H2, fusion > raw | Exp. 4 vs Exp. 2, paired per task | Trained variant (Exp. 2's adapter) not run. **Frozen variant done** under 65k/30 minutes: fusion 28.3% vs raw 25.9% (Exp. 1). Paired comparison not yet run. See [Exp. 4](#exp-4-learned-fusion-frozen-runs-done) |
-| H3, combined > both | Exp. 5 vs Exp. 3 and Exp. 4, paired per task | **Frozen variant done:** combined 32.1% vs ontology 29.8% (Exp. 3) and fusion 28.3% (Exp. 4), all under 65k/30 minutes. Paired comparison not yet run. See [Exp. 5](#exp-5-combined-state-frozen-runs-done) |
+| H1, ontological > raw | Exp. 3 vs Exp. 2, paired per task | Trained Exp. 3 not started. **Frozen variant done:** ontology 29.8%, flat 29.8% (Exp. 3) vs raw 25.9% (Exp. 1, same limits). Paired: ontology +3.9 points over raw (95% CI −0.9 to +8.6), flat +3.9 (−0.6 to +8.3), ontology vs flat +0.0. Positive but not significant; see [paired comparisons](#paired-comparisons-of-the-frozen-conditions-2026-12-02) |
+| H2, fusion > raw | Exp. 4 vs Exp. 2, paired per task | Trained variant (Exp. 2's adapter) not run. **Frozen variant done** under 65k/30 minutes: fusion 28.3% vs raw 25.9% (Exp. 1). Paired: +2.4 points (95% CI −2.1 to +6.8), not significant; see [paired comparisons](#paired-comparisons-of-the-frozen-conditions-2026-12-02). See [Exp. 4](#exp-4-learned-fusion-frozen-runs-done) |
+| H3, combined > both | Exp. 5 vs Exp. 3 and Exp. 4, paired per task | **Frozen variant done:** combined 32.1% vs ontology 29.8% (Exp. 3) and fusion 28.3% (Exp. 4), all under 65k/30 minutes. Paired: +2.4 over ontology (−1.8 to +6.5) and +3.9 over fusion (−0.3 to +8.0), so H3 is not supported; combined vs raw is +6.2 (+2.4 to +10.4), the only significant gain. See [paired comparisons](#paired-comparisons-of-the-frozen-conditions-2026-12-02). See [Exp. 5](#exp-5-combined-state-frozen-runs-done) |
 
 Each comparison should report resolution rate, tool calls per issue and localization recall@k, plus the paired statistics described in [Analysis](#analysis-method).
 
@@ -181,7 +181,7 @@ Localization is measured at the file level against the non-test files the refere
 - **Budget sensitivity:** 18.8% with the 4-minute limit, 22.3% for the single seed under 32k/15 minutes, 25.9% here.
 - **To add:** the split of budget endings into the 50-call and 30-minute limits, and each seed's GPU.
 
-## H1 variant: ontological state on frozen Gemma (queued)
+## H1 variant: ontological state on frozen Gemma (frozen runs done)
 
 This is an inference-only test of H1: the same frozen model, system prompt, tools, budgets, sampling and hardware as the 50-call Exp. 1. Only the state the model sees changes. It is compared with the 50-call Exp. 1, not Exp. 2, and does not test H2 or H3.
 
@@ -247,7 +247,7 @@ All 6 seeds completed all 112 tasks (2026-12-02).
 - **By repository:** fastapi 28.4% (ontology) vs 29.0% (flat), 61 tasks; rich 28.9% vs 28.9%, 45 tasks; requests 60.0% vs 53.3%, 5 tasks; httpx 0% for both.
 - **Consistency across seeds** (tasks passed in 0/1/2/3 seeds): ontology 68/11/10/23; flat 62/16/18/16.
 - **Representation doesn't matter here:** with identical information, the five labelled sections resolve exactly as often as the same items as plain text, with a tight interval. Any effect of the state comes from its information, not its organisation. This answers the proposal grader's question.
-- **The comparison with Exp. 1 is confounded:** the 4-minute baseline also had far tighter limits. The H1 test needs the raw-state baseline under the same limits: `baseline_12b_calls50`, done 2026-12-02 (25.9%; see [Exp. 1, 50-call budget](#exp-1-50-call-budget-done-2026-12-02)). Dylan's earlier 50-call raw seed scored 22.3% under the older 32k/15-minute limits, on an H100.
+- **The comparison with the 4-minute Exp. 1 is confounded** by its far tighter limits. Against the raw baseline under the same limits (`baseline_12b_calls50`, 25.9%), ontology and flat are both +3.9 points, with paired intervals that include 0; see [paired comparisons](#paired-comparisons-of-the-frozen-conditions-2026-12-02). Dylan's earlier 50-call raw seed scored 22.3% under the older 32k/15-minute limits, on an H100.
 - **Time-limit caveat:** 42–50 runs per condition hit 30 minutes, none resolved; the L40S is slower than the H100/H200 the baseline may get. It affects both conditions about equally, so it doesn't change ontology vs flat.
 - **No harness errors:** "Stopped without `submit_patch`" is the agent ending its turn, as in the baseline. Ontology and flat seed 1 shared a node and, before the port fix, a vLLM port; flat seed 1 shows no connection errors.
 
@@ -436,6 +436,35 @@ The 112 evaluation tasks are never used for training; the scripts refuse them.
 - **Seed spread:** 25.9% to 38.4%, the widest of any condition, so single seeds say little.
 - **Memory event:** Slurm logged one out-of-memory kill in seed 3's first job (7460739; peak 50.3 GB against the 48 GB limit). Not yet examined whether it caused seed 3's one "other" ending.
 
+## Paired comparisons of the frozen conditions (2026-12-02)
+
+All five frozen conditions use the same limits: frozen Gemma 4 12B, 50 calls, 30 minutes, 65,536-token context, 4 tasks at a time, 3 seeds × 112 tasks. Each difference is the per-task mean pass rate over seeds, with a paired bootstrap 95% interval over the 112 tasks (10,000 samples) and an exact two-sided sign test over the tasks where the two conditions differ. Computed with `scripts/analyze_runs.py` from the archives in `reports/` (command in [Analysis method](#analysis-method)).
+
+| Condition | Mean | 95% CI over tasks | Seeds | Submitted | 30-minute limit | 50-call limit | Mean calls | Recall@5 |
+|---|---|---|---|---|---|---|---|---|
+| Raw (Exp. 1) | 25.9% | 19.0–33.0% | 27.7 / 24.1 / 25.9% | 187 | 55 | 92 | 40.3 | 74.5% |
+| Fusion (Exp. 4) | 28.3% | 21.1–35.7% | 29.5 / 25.9 / 29.5% | 186 | 78 | 64 | 36.9 | 72.5% |
+| Ontology (Exp. 3) | 29.8% | 22.3–37.5% | 32.1 / 29.5 / 27.7% | 230 | 50 | 50 | 38.2 | 76.7% |
+| Flat ablation (Exp. 3) | 29.8% | 22.9–36.9% | 26.8 / 27.7 / 34.8% | 240 | 42 | 52 | 37.0 | 75.4% |
+| Combined (Exp. 5) | 32.1% | 25.0–39.6% | 32.1 / 25.9 / 38.4% | 227 | 54 | 52 | 39.1 | 78.2% |
+
+| Comparison | Question | Difference | Paired 95% CI | Better / worse | Sign test p |
+|---|---|---|---|---|---|
+| Ontology vs raw | H1 (frozen) | +3.9 | −0.9 to +8.6 | 22 / 13 | 0.175 |
+| Flat vs raw | Information | +3.9 | −0.6 to +8.3 | 23 / 15 | 0.256 |
+| Ontology vs flat | Representation | +0.0 | −3.9 to +4.2 | 13 / 15 | 0.851 |
+| Fusion vs raw | H2 (frozen) | +2.4 | −2.1 to +6.8 | 19 / 13 | 0.377 |
+| Combined vs raw | | **+6.2** | **+2.4 to +10.4** | 27 / 11 | **0.014** |
+| Combined vs ontology | H3 (frozen) | +2.4 | −1.8 to +6.5 | 19 / 13 | 0.377 |
+| Combined vs fusion | H3 (frozen) | +3.9 | −0.3 to +8.0 | 20 / 9 | 0.061 |
+
+- **Every structured state is ahead of raw**, by 2.4–6.2 points, but only the combined state's gain has an interval above 0. Under the rule in [Analysis method](#analysis-method), H1 and H2 are not supported on frozen Gemma: the gains point the right way but are within noise.
+- **H3 is not supported:** combined is ahead of both ontology and fusion, but neither interval excludes 0 (combined vs fusion comes closest, p = 0.061).
+- **Information, not representation:** flat matches ontology exactly, so the ontology's gain over raw comes from what the state holds (code viewed with edits applied, diff, history), not from its labelled sections.
+- **The state agents submit more:** ontology, flat and combined submit 227–240 patches against 186–187 for raw and fusion, which keep the raw transcript. Raw hits the 50-call limit most (92 runs); fusion hits the 30-minute limit most (78).
+- **Seeds:** spreads within a condition (up to 12.5 points for combined) are as large as the differences between conditions, which is why only the paired comparisons are interpreted.
+- **Caveats:** the 30-minute limit binds in 42–78 runs per condition and depends on the GPU. Exp. 3 ran on L40S; the other conditions' GPUs are in their Slurm logs on PACE, not the archives. Multiple comparisons are not corrected for; with seven tests, p = 0.014 is suggestive rather than conclusive.
+
 ## PACE job plan (2026-11-30)
 
 At most 3 GPU jobs run at once. Phases are chained with Slurm dependencies, and arrays are throttled.
@@ -457,7 +486,8 @@ python scripts/analyze_runs.py \
   --condition flat='results/ontology_flat_v2_12b_calls50_seed*' \
   --condition exp4='results/fusion_v2_12b_calls50_seed*' \
   --condition exp5='results/combined_12b_calls50_seed*' \
-  --compare exp3:exp1 --compare exp4:exp1 --compare exp5:exp1 --compare exp5:exp3 --compare exp5:exp4 \
+  --compare exp3:exp1 --compare flat:exp1 --compare exp3:flat --compare exp4:exp1 \
+  --compare exp5:exp1 --compare exp5:exp3 --compare exp5:exp4 \
   --json results/analysis.json
 ```
 
@@ -478,4 +508,4 @@ These are the frozen conditions, with the run names used in the `reports/` archi
 2. **SFT warm-start data:** successful multi-turn runs, not only reference diffs, so the model learns tool syntax. They must come from tasks outside the 112, such as SWE-Gym, to avoid training on the test set.
 3. **SWE-Gym code graphs:** these have to be built for any SWE-Gym training tasks. Reuse the benchmark's AST pipeline.
 4. **Exp. 2–5 evaluation runs:** frozen Exps. 3, 4 and 5 are done (archives in `reports/exp3_frozen/`, `reports/exp4_frozen/`, `reports/exp5_frozen/`). Still needed: Exp. 2 and the trained variants (`fusion_sft`, `combined_sft`), which need Exp. 2's adapter.
-5. **Paired comparisons** of the frozen conditions (H1–H3 variants) with `scripts/analyze_runs.py`.
+5. ~~**Paired comparisons** of the frozen conditions~~: done 2026-12-02; see [paired comparisons](#paired-comparisons-of-the-frozen-conditions-2026-12-02).
