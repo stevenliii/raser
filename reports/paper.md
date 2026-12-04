@@ -2,14 +2,14 @@
 
 Data collected so far for *Learning Structured State Representations for Local Reinforcement Learning-Based Software Engineering Agents*, and the data still needed to test H1–H3. Numbers come from the archives in `reports/baseline_12b/` and from `scripts/analyze_runs.py`. Update this file as each experiment finishes.
 
-Last updated: 2026-12-02.
+Last updated: 2026-12-04.
 
 ## Status by hypothesis
 
 | Item | Needs | Status |
 |---|---|---|
 | Exp. 1, frozen Gemma (reference point) | 3 seeds × 112 tasks, 50-call budget | **Done.** 4-minute budget: 18.8%. 50 calls, 30 minutes, 65k context (the limits every later condition uses): **25.9%**, 3 seeds (2026-12-02). See [Exp. 1, 50-call budget](#exp-1-50-call-budget-done-2026-12-02) |
-| Exp. 2, raw-state SFT + GRPO | Training pipeline, then 3 seeds × 112 tasks | Current focus (2026-11-30). Stage A done (236 tasks); collection (job 7443774) is queued; see [Exp. 2](#exp-2-raw-state-fine-tuning-in-progress-branch-exp2-raw-state) |
+| Exp. 2, raw-state SFT + GRPO | Training pipeline, then 3 seeds × 112 tasks | **Partial (2026-12-04).** Rejection-sampling SFT only (no GRPO): adapter trained for 0.85 epochs; 2 evaluation seeds cover 68 and 69 of the 112 tasks before the 8-hour job limit. 13/68 and 12/69 resolved; paired against frozen raw (Exp. 1) on the 69 shared tasks: **−9.2 points** (95% CI −16.2 to −2.9, sign test p = 0.027). See [Exp. 2](#exp-2-raw-state-fine-tuning-partial-results-2026-12-04) |
 | H1, ontological > raw | Exp. 3 vs Exp. 2, paired per task | Trained Exp. 3 not started. **Frozen variant done:** ontology 29.8%, flat 29.8% (Exp. 3) vs raw 25.9% (Exp. 1, same limits). Paired: ontology +3.9 points over raw (95% CI −0.9 to +8.6), flat +3.9 (−0.6 to +8.3), ontology vs flat +0.0. Positive but not significant; see [paired comparisons](#paired-comparisons-of-the-frozen-conditions-2026-12-02) |
 | H2, fusion > raw | Exp. 4 vs Exp. 2, paired per task | Trained variant (Exp. 2's adapter) not run. **Frozen variant done** under 65k/30 minutes: fusion 28.3% vs raw 25.9% (Exp. 1). Paired: +2.4 points (95% CI −2.1 to +6.8), not significant; see [paired comparisons](#paired-comparisons-of-the-frozen-conditions-2026-12-02). See [Exp. 4](#exp-4-learned-fusion-frozen-runs-done) |
 | H3, combined > both | Exp. 5 vs Exp. 3 and Exp. 4, paired per task | **Frozen variant done:** combined 32.1% vs ontology 29.8% (Exp. 3) and fusion 28.3% (Exp. 4), all under 65k/30 minutes. Paired: +2.4 over ontology (−1.8 to +6.5) and +3.9 over fusion (−0.3 to +8.0), so H3 is not supported; combined vs raw is +6.2 (+2.4 to +10.4), the only significant gain. See [paired comparisons](#paired-comparisons-of-the-frozen-conditions-2026-12-02). See [Exp. 5](#exp-5-combined-state-frozen-runs-done) |
@@ -261,16 +261,16 @@ python scripts/analyze_runs.py \
   --compare ontology:exp1
 ```
 
-## Exp. 2: raw-state fine-tuning (in progress, branch `exp2-raw-state`)
+## Exp. 2: raw-state fine-tuning (partial results, 2026-12-04)
 
 The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on SWE-Gym tasks, Gemma 4 12B, LoRA, with GRPO steps only if time allows.
 
 | Stage | What | Status |
 |---|---|---|
 | A. Training tasks | Convert a SWE-Gym subset to the harness format (`scripts/prepare_swegym.py`), build per-task packages (`scripts/build_task_envs.py`), then keep tasks whose reference patch passes and empty patch fails | Done: 236 valid tasks (moto 200, conan 36) in `tasks/swegym_valid.json` on PACE |
-| B. Trajectories | Run the frozen raw-state agent (Exp. 1 setup) several times per valid training task, and keep resolved runs as SFT examples, converted from the run traces to chat format with tool calls | Collection agent, job and converter built and tested. Collection (job 7420538, 2 samples) is queued after validation and the baseline |
-| C. LoRA SFT | Train a LoRA adapter for Gemma 4 12B on the kept runs | Built; rendering and masking tested locally. Training (job 7420742) is queued after collection |
-| D. Evaluation | Serve the adapter with vLLM through `run_eval.py` and run 3 seeds × 112 tasks with the Exp. 1 settings | Built; job 7420743 is queued after training |
+| B. Trajectories | Run the frozen raw-state agent (Exp. 1 setup) several times per valid training task, and keep resolved runs as SFT examples, converted from the run traces to chat format with tool calls | Done: 472 runs (2 samples × 236 tasks), 126 resolved (26.7%); 122 kept over 75 tasks |
+| C. LoRA SFT | Train a LoRA adapter for Gemma 4 12B on the kept runs | Done (job 7485571): 297 examples, stopped by the time limit after 0.85 epochs |
+| D. Evaluation | Serve the adapter with vLLM through `run_eval.py` and run 3 seeds × 112 tasks with the Exp. 1 settings | Partial (job 7420743): seeds 1–2, 68 and 69 tasks before the 8-hour job limit |
 
 ### Stage A: SWE-Gym subset
 
@@ -354,7 +354,7 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
    - each later window starts with the previous window's last 2 steps as context only, so every step is a target exactly once
    - a window is dropped if a single step is too long on its own, or if the rendered spans don't match the expected count (a safety check against masking the wrong tokens)
    - held-out tasks are still chosen by task, so all windows of a run stay on the same side
-4. **Stop early if needed.** It stops if fewer than 50 examples are usable, or if any of the first 3 losses isn't finite. This check replaces a separate smoke-test job.
+4. **Stop early if needed.** It stops if fewer than 50 examples are usable, or if any of the first 3 losses isn't finite. The first epoch starts with the longest example, so an out-of-memory error shows up in these first steps. A separate short job, `slurm/smoke_train.sbatch`, runs 4 steps and the serving check on a copy of the agent, and `scripts/check_model_wiring.py` checks on CPU that the LoRA targets match real layers.
 5. **Train.** LoRA settings:
    - rank 16, alpha 32, dropout 0.05
    - applied to q/k/v/o/gate/up/down projections in the language model only
@@ -364,7 +364,7 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
    - epochs chosen from the data size: 3 below 150 examples, 2 below 400, else 1
    - 10% of tasks held out for a held-out loss each epoch
    
-   Logits are computed only at target positions, since a full 32k-token sequence over the 262k vocabulary would need tens of GB. Gemma's final-logit softcap (30.0) is applied.
+   Logits are computed only at target positions, since a full 32k-token sequence over the 262k vocabulary would need tens of GB, in chunks of 1,024 that are recomputed during the backward pass (kept, they would cost about 5 GB per chunk). Gemma's final-logit softcap (30.0) is applied.
 6. **Save** a PEFT adapter to `agents/raw_state_sft/adapters/raw_sft/`, saving early if the job nears its time limit.
 7. **Check serving.** vLLM must load the adapter on the QAT checkpoint and complete one SWE-Gym task.
 
@@ -380,6 +380,48 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
 - **Download** of the bf16 weights: job 7420741 (CPU).
 - **Training:** job 7420742, on any H100, H200 or A100 80 GB (broadened 2026-11-30; L40S and A40 have too little memory for bf16 12B training). The GPU changes speed, not the result beyond bf16 rounding. On an A100, training is expected to take about 2–3 times longer, still well inside the 400-minute limit; the log records whether every planned epoch finished. It starts after all collection jobs (7443774) have ended, whether or not each finished in time. A half that runs out of time still leaves its finished runs, and training stops itself if fewer than 50 examples are usable.
 - **Evaluation:** job 7420743, at most 2 seeds at once, after training succeeds.
+
+### Results (partial, 2026-12-04)
+
+**Collection (job 7443774, 2026-12-01):** 472 runs on coc-gpu L40S cards. 126 resolved (26.7%): seed 1 36 + 31, seed 2 33 + 26 over the two halves. No context-window failures; about 10% hit the 30-minute limit. The converter kept 122 resolved runs from 75 tasks (moto 98, conan 24) and dropped 4 with malformed tool calls; none were over the per-task cap. Resolved runs average 41 assistant turns and 195k characters.
+
+**SFT data:** 297 examples, 29 whole runs and 93 split into windows (at most 5 per run), none dropped. 272 for training and 25 held out (by task), median 28,754 tokens, maximum 32,703, 2.12M target tokens.
+
+**Training (job 7485571, 2026-12-03, one A100 80 GB on coc-gpu):**
+- LoRA with 65.6M trainable parameters (0.55%), peak memory 57.8 GiB.
+- 2 epochs (68 optimizer steps) were planned, but each example took about 100 seconds, so the 400-minute limit stopped training after 231 examples: **0.85 epochs, 28 optimizer steps**. The adapter was saved at that point.
+- Training loss fell from about 0.32 to 0.16. Held-out loss after the partial epoch: 0.218.
+- The serving check passed: vLLM loaded the adapter on the QAT checkpoint and the agent made 50 tool calls on one SWE-Gym task.
+- A first training job (7420742, 2026-12-02) trained nothing: it was submitted before the windowing change, Slurm ran its saved copy of the old script, and the old length cap left only 30 examples.
+- A smoke test (job 7490684, H200) ran 4 steps and the serving check first; it passed with 57.9 GiB peak memory.
+
+**Evaluation (job 7420743, 2026-12-03):** `raw_sft_12b_calls50_seed{1,2}` with the shared settings (50 calls, 30 minutes, 65,536-token context, 4 tasks at a time), both on L40S. Each seed hit the 8-hour job limit before finishing; seed 3 was cancelled. Archives: `reports/exp2_partial/` (without the adapter, which stays on PACE).
+
+| Seed | Tasks run | Resolved | Submitted | 30-minute limit | 50-call limit | Other | Mean calls |
+|---|---|---|---|---|---|---|---|
+| 1 | 68 | 13 (19.1%) | 16 | 49 | 2 | 1 | 28.3 |
+| 2 | 69 | 12 (17.4%) | 19 | 46 | 4 | 0 | 29.7 |
+
+**Paired against frozen raw (Exp. 1, 3 seeds, same limits)** with `scripts/analyze_runs.py`, on the 69 tasks Exp. 2 ran (per-task mean over the seeds that ran it):
+
+| Comparison | Tasks | Exp. 2 | Exp. 1 on the same tasks | Difference | Paired 95% CI | Better / worse | Sign test p |
+|---|---|---|---|---|---|---|---|
+| Exp. 2 vs raw | 69 | 18.8% | 28.0% | **−9.2** | **−16.2 to −2.9** | 5 / 16 | **0.027** |
+
+| Metric (all runs) | Exp. 2 (137 runs) | Exp. 1 (336 runs) |
+|---|---|---|
+| Recall@1 / @5 / @10 | 35.6 / 57.7 / 60.9% | 49.4 / 74.5 / 78.4% |
+| Edit recall / precision | 31.5 / 79.5% | 51.6 / 66.1% |
+| Empty patches | 76 (55%) | 80 (24%) |
+| Called `submit_patch` | 20 | 149 |
+| Mean completion tokens per run | 59.5k | 30.8k |
+
+- **Exp. 2 is worse than frozen raw**, and this is the one Exp. 2 result whose interval excludes 0. It comes mostly from runs ending at the 30-minute limit before submitting a patch, not from worse patches: edit precision is higher, but over half the runs leave an empty patch.
+
+- **The adapter made the model verbose.** It now writes long visible reasoning before each call: a median of 3,369 generated tokens per call against 111 for the frozen model during collection, so each call took about 64 seconds on an L40S. 67–72% of runs hit the 30-minute limit, against 16% (55 of 336) for frozen raw, and runs made fewer calls (28–30 against 40.3).
+- **Likely cause:** windowing gives long successful runs several examples each, and those runs contain the most reasoning text; the adapter also saw less than one epoch. This is an inference, not a tested explanation.
+- **Caveats:** partial task coverage (the tasks run first are not a random sample of the 112); 2 seeds instead of 3; the adapter is undertrained and was trained on bf16 weights but served on the 4-bit QAT checkpoint; both seeds ran on L40S, where the 30-minute limit binds more than on faster GPUs. The trained variants of Exps. 3–5 were not run.
+- **A rerun was queued but did not finish before the deadline:** `raw_sft_fast_seed{1,2}` (jobs 7513077 and 7513078) on H100/H200/A100 only, 8 tasks at a time and a 60-minute limit. Those settings differ from the other conditions, so they would be reported as a sensitivity check, not as the main Exp. 2 result.
 
 ## Exp. 4: learned fusion (frozen runs done)
 
@@ -497,7 +539,7 @@ python scripts/analyze_runs.py \
   --json results/analysis.json
 ```
 
-These are the frozen conditions, with the run names used in the `reports/` archives; extract the archives into `results/` first. Exp. 2 and the trained variants would add `--condition exp2=...` and compare against it.
+These are the frozen conditions, with the run names used in the `reports/` archives; extract the archives into `results/` first. The partial Exp. 2 comparison adds `--condition exp2='results/raw_sft_12b_calls50_seed*' --compare exp2:exp1` (archives in `reports/exp2_partial/`).
 
 - **Resolution rate:** the mean over seeds, with a 95% bootstrap interval over tasks (each task's mean pass rate across seeds; 10,000 samples, fixed seed).
 - **Paired comparisons:** H1–H3 compare conditions on the same tasks. For each task, the difference in mean pass rate between the two conditions, with:
@@ -513,5 +555,5 @@ These are the frozen conditions, with the run names used in the `reports/` archi
 1. ~~**Exp. 1 at the 50-call budget**~~: done 2026-12-02 (25.9%).
 2. **SFT warm-start data:** successful multi-turn runs, not only reference diffs, so the model learns tool syntax. They must come from tasks outside the 112, such as SWE-Gym, to avoid training on the test set.
 3. **SWE-Gym code graphs:** these have to be built for any SWE-Gym training tasks. Reuse the benchmark's AST pipeline.
-4. **Exp. 2–5 evaluation runs:** frozen Exps. 3, 4 and 5 are done (archives in `reports/exp3_frozen/`, `reports/exp4_frozen/`, `reports/exp5_frozen/`). Still needed: Exp. 2 and the trained variants (`fusion_sft`, `combined_sft`), which need Exp. 2's adapter.
+4. **Exp. 2–5 evaluation runs:** frozen Exps. 3, 4 and 5 are done (archives in `reports/exp3_frozen/`, `reports/exp4_frozen/`, `reports/exp5_frozen/`). Exp. 2 is partial (68 and 69 tasks over 2 seeds, archives in `reports/exp2_partial/`). Not run: the trained variants (`fusion_sft`, `combined_sft`), which need Exp. 2's adapter.
 5. ~~**Paired comparisons** of the frozen conditions~~: done 2026-12-02; see [paired comparisons](#paired-comparisons-of-the-frozen-conditions-2026-12-02).
