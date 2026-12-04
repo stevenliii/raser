@@ -28,6 +28,7 @@ These changes from the proposal were made to fit the remaining time and PACE's G
 | Model | **Gemma 4 12B** (`gemma-4-12b-it-qat-w4a16-ct`), the same as Exp. 1 | Keeps Exp. 2–5 directly comparable with the baseline | LoRA has to train on top of the 4-bit QAT checkpoint (QLoRA-style). vLLM can already serve the adapter for evaluation |
 | Focus | **Exp. 2 first** (2026-11-30, evening). Baseline seeds 2–3 and the ontology jobs are held (`scontrol hold`, still queued), and collection starts without waiting for them | Exp. 2's chain (collection, training, evaluation) is the longest, and the 3-GPU limit can't fit everything at once | Exp. 1 and the H1 variant finish later. Release them with `scontrol release 7418352 7420536 7420537` |
 | Limits | **65,536-token context and 30 minutes per task** for every run from now on (was 32,768 and 15). Output stays at 8,192 tokens | Baseline seed 1 lost 14 of 112 runs to a full context and 19 to the 15-minute limit, all unresolved. Output stays at 8,192 because the thinking budget alone is 4,096 | Seed 1 is no longer comparable and must be rerun. It also removes an unfair edge for the ontology agent, whose short prompt never filled the context |
+| Partitions | **`ice-gpu,coc-gpu`** for every GPU job (2026-12-01), so each starts on whichever has room first | `coc-gpu` has A100, L40S and A40 nodes and a higher scheduling tier (10 vs 2), shared by all CoC users up to 56 GPUs | Same GPU types and settings, so results are unaffected |
 | GPU | **First free H100, H200, A100 80 GB or L40S** (constraint `HX00\|A100-80GB\|L40S`), 4 CPUs, 48 GB, 4 tasks at a time, for the 50-call baseline, ontology and Exp. 2 evaluation. Broadened from H100/H200 only on 2026-11-30, while the jobs were still queued | Our fair-share priority was about 0.01, so jobs restricted to H100/H200 waited overnight without starting. More GPU types give the scheduler more nodes to place them on | Runs end at 50 tool calls, so outcomes shouldn't depend on GPU speed. Each run's GPU is logged, and results are checked by GPU type. The 4-minute runs used an A100 |
 
 ## Setup
@@ -320,7 +321,7 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
 ### Stage B: trajectory collection and SFT data
 
 - **Collection agent** (`agents/collect_raw/`): the Exp. 1 agent with the same raw state, system prompt, tools and budgets (50 calls, 30 minutes, 65,536-token context). Only the temperature changes, from 0.2 to 0.8, so repeated samples differ and more tasks get at least one success.
-- **Collection runs** (`slurm/collect_swegym.sbatch`, job 7443774, submitted 2026-11-30 and replacing 7420538): 2 samples (seeds 1–2) per valid SWE-Gym task. Each sample is split into two halves of 118 tasks (alternating, so both halves mix repositories), because 236 tasks at 4 at a time would take about 9 hours, over PACE's 8-hour limit. That makes 4 jobs, `collect_raw_seed{1,2}{a,b}`, at most 2 at once, with 4 CPUs, 48 GB and any H100, H200, A100 80 GB or L40S. Collection isn't a compared run, so its GPU doesn't matter. More samples can be added later if too few tasks get a success.
+- **Collection runs** (`slurm/collect_swegym.sbatch`, job 7443774, submitted 2026-11-30 and replacing 7420538): 2 samples (seeds 1–2) per valid SWE-Gym task. Each sample is split into two halves of 118 tasks (alternating, so both halves mix repositories), because 236 tasks at 4 at a time would take about 9 hours, over PACE's 8-hour limit. That makes 4 jobs, `collect_raw_seed{1,2}{a,b}`, at most 2 at once, with 4 CPUs and 48 GB. Collection isn't a compared run, so it takes any GPU that can serve the model in bf16: H100, H200, A100 80 or 40 GB, L40S or A40 (broadened 2026-11-30 to shorten the wait). A slower GPU means fewer runs finish within 30 minutes, which only lowers the yield of training examples; it doesn't bias evaluation. More samples can be added later if too few tasks get a success.
 - **SFT conversion** (`scripts/build_sft_data.py`): keeps only resolved runs and rebuilds each run's conversation from its trace, in the OpenAI chat format:
   - `system`: the agent's system prompt
   - `user`: the harness's task prompt
@@ -330,7 +331,7 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
   The tool schemas are saved to `tools.json`, exactly as LiteLLM sends them to vLLM.
 - **Filters:**
   - drop runs with malformed tool calls (unknown tools or argument names), so the adapter doesn't learn them
-  - drop conversations over 110k characters (about 27k tokens), to keep training memory safe. With the 65k context, successful runs can now be longer than this, so more may be dropped; raise the limit if too few examples are left
+  - no length cap: long runs are split into windows at training time (stage C)
   - keep at most 2 runs per task, fewest tool calls first, so easy tasks don't dominate
   - refuse any evaluation task id
 - **Format test (2026-11-30):** I ran the converter on the 4-minute baseline runs as a format check only, never as training data. Of 63 resolved runs, it kept 33 examples from 24 tasks, averaging 19 assistant turns and 77k characters. 25 were dropped as too long. Stage C may need a longer limit, or truncation instead of dropping.
@@ -348,8 +349,13 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
    - a final answer, if the run ends with one
    
    The system prompt, task prompt, tool results and narration text are context only. Narration counts as context because the template moves it after the tool result, away from where the model wrote it.
-3. **Stop early if needed.** It stops if fewer than 50 examples are usable, or if any of the first 3 losses isn't finite. This check replaces a separate smoke-test job.
-4. **Train.** LoRA settings:
+3. **Split long runs into windows** (added 2026-12-01). The harness compacts the agent's history every 15 tool calls, so the model never saw a long run all at once, but the rebuilt transcript is the whole run. On seed 1 of collection, only 23 of 101 usable successful runs fit the old 110k-character cap (median 216k characters). Now any run longer than 32,768 tokens becomes several examples:
+   - each window is the system prompt, the task prompt and consecutive steps (an assistant turn plus its tool results), up to 32,768 tokens
+   - each later window starts with the previous window's last 2 steps as context only, so every step is a target exactly once
+   - a window is dropped if a single step is too long on its own, or if the rendered spans don't match the expected count (a safety check against masking the wrong tokens)
+   - held-out tasks are still chosen by task, so all windows of a run stay on the same side
+4. **Stop early if needed.** It stops if fewer than 50 examples are usable, or if any of the first 3 losses isn't finite. This check replaces a separate smoke-test job.
+5. **Train.** LoRA settings:
    - rank 16, alpha 32, dropout 0.05
    - applied to q/k/v/o/gate/up/down projections in the language model only
    - AdamW at 1e-4, with 10% warmup then cosine decay
@@ -359,8 +365,8 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
    - 10% of tasks held out for a held-out loss each epoch
    
    Logits are computed only at target positions, since a full 32k-token sequence over the 262k vocabulary would need tens of GB. Gemma's final-logit softcap (30.0) is applied.
-5. **Save** a PEFT adapter to `agents/raw_state_sft/adapters/raw_sft/`, saving early if the job nears its time limit.
-6. **Check serving.** vLLM must load the adapter on the QAT checkpoint and complete one SWE-Gym task.
+6. **Save** a PEFT adapter to `agents/raw_state_sft/adapters/raw_sft/`, saving early if the job nears its time limit.
+7. **Check serving.** vLLM must load the adapter on the QAT checkpoint and complete one SWE-Gym task.
 
 **Local check (2026-11-30):** I rendered the 33 format-test examples with the real tokenizer and template; no training ran. 32 were usable, with a median of 24k tokens and a maximum of 31.8k. 37% of tokens are targets, and the target runs start and end where intended: thought → call → `<|tool_response>`, with the tool output left as context.
 
@@ -372,7 +378,7 @@ The method follows the 2026-11-30 decisions: rejection-sampling fine-tuning on S
 
 **Jobs (2026-11-30):**
 - **Download** of the bf16 weights: job 7420741 (CPU).
-- **Training:** job 7420742, after all collection jobs (7443774) have ended, whether or not each finished in time. A half that runs out of time still leaves its finished runs, and training stops itself if fewer than 50 examples are usable.
+- **Training:** job 7420742, on any H100, H200 or A100 80 GB (broadened 2026-11-30; L40S and A40 have too little memory for bf16 12B training). The GPU changes speed, not the result beyond bf16 rounding. On an A100, training is expected to take about 2–3 times longer, still well inside the 400-minute limit; the log records whether every planned epoch finished. It starts after all collection jobs (7443774) have ended, whether or not each finished in time. A half that runs out of time still leaves its finished runs, and training stops itself if fewer than 50 examples are usable.
 - **Evaluation:** job 7420743, at most 2 seeds at once, after training succeeds.
 
 ## Exp. 4: learned fusion (frozen runs done)
