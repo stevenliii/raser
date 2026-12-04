@@ -50,4 +50,4 @@ mkdir -p results/saved && for d in results/{baseline,fusion_v2,combined}_12b_cal
    Ronald's Exp 3 runs must be extracted from `reports/exp3_frozen/` into `results/` first.
 5. **Ronald's test `test_structural_uses_local_graphs` fails on PACE** for `fastapi_14487`, whose run only opened `docs_src/` files, which the benchmark graph doesn't cover. It's an over-strict assertion in his test, unchanged by Exp 5.
 
-**Not planned before the deadline:** Exp 2 (`raw_state_sft`), `fusion_sft` and `combined_sft` need Dylan's trained adapter. GRPO for the encoders needs a 4-job collection per experiment. Name both as designed but not run.
+**Exp 2 (`raw_state_sft`), partial (2026-12-04):** adapter trained for 0.85 epochs; evaluation seeds 1–2 cover 68 and 69 of 112 tasks (see `reports/paper.md`). **Not run before the deadline:** `fusion_sft` and `combined_sft`, which need that adapter. GRPO for the encoders needs a 4-job collection per experiment. Name both as designed but not run.

@@ -21,7 +21,8 @@ nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 # peft without dependencies, so vLLM's pinned torch and transformers stay as they are.
 python -c 'import peft' 2>/dev/null || uv pip install -q --no-deps peft
 
-python scripts/build_sft_data.py results/collect_raw_seed* --out data/sft/raw_state.jsonl
+# No length cap here: train_sft.py splits runs longer than --max-tokens into windows.
+python scripts/build_sft_data.py results/collect_raw_seed* --out data/sft/raw_state.jsonl --max-chars 100000000
 python scripts/train_sft.py --data data/sft/raw_state.jsonl --model models/gemma-4-12b-it \
   --out agents/raw_state_sft/adapters/raw_sft --log-dir results/train_raw_sft --time-limit-minutes 400 "$@"
 
